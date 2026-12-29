@@ -17,6 +17,7 @@ import { formatMachineName } from '../lib/machine-name';
 
 interface UseDomainRequestsViewModelOptions {
   canDeleteRequests: boolean;
+  initialScope?: 'all';
 }
 
 type EmptyState = 'no-requests' | 'no-filter-results';
@@ -50,6 +51,7 @@ export interface DomainRequestsRowViewModel {
 
 export function useDomainRequestsViewModel({
   canDeleteRequests,
+  initialScope,
 }: UseDomainRequestsViewModelOptions) {
   const { locale, t } = useOpenPathI18n();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -62,6 +64,7 @@ export function useDomainRequestsViewModel({
     groups: data.groups,
     admin,
     currentUserId,
+    initialScope,
   });
 
   const groupsById = useMemo(

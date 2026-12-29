@@ -4,7 +4,15 @@ import { describe, expect, it, vi } from 'vitest';
 import AppMainContent, { getTitleForTab, getTitleForTabLocale } from '../app-main-content';
 
 vi.mock('../views/Dashboard', () => ({
-  default: () => <div>Dashboard view</div>,
+  default: (props: { onNavigateToRules?: unknown; onNavigateToGroups?: unknown }) => (
+    <div>
+      <div>Dashboard view</div>
+      <div>
+        Dashboard legacy props {String(props.onNavigateToRules !== undefined)}{' '}
+        {String(props.onNavigateToGroups !== undefined)}
+      </div>
+    </div>
+  ),
 }));
 
 vi.mock('../views/TeacherDashboard', () => ({
@@ -47,7 +55,9 @@ vi.mock('../views/Settings', () => ({
 }));
 
 vi.mock('../views/DomainRequests', () => ({
-  default: () => <div>Domains view</div>,
+  default: ({ initialScope }: { initialScope?: 'all' }) => (
+    <div>Domains view {initialScope ?? 'normal'}</div>
+  ),
 }));
 
 vi.mock('../views/RulesManager', () => ({
@@ -157,5 +167,21 @@ describe('app-main-content', () => {
   it('falls back to groups when rules tab has no selected group', () => {
     render(<AppMainContent {...baseProps} activeTab="rules" selectedGroup={null} />);
     expect(screen.getByText('Groups view')).toBeInTheDocument();
+  });
+
+  it('does not pass the retired navigation props to the admin dashboard', () => {
+    render(<AppMainContent {...baseProps} />);
+    expect(screen.getByText('Dashboard view')).toBeInTheDocument();
+    expect(screen.getByText('Dashboard legacy props false false')).toBeInTheDocument();
+  });
+
+  it('passes the initial requests scope to the requests view', () => {
+    const { rerender } = render(<AppMainContent {...baseProps} activeTab="domains" />);
+    expect(screen.getByText('Domains view normal')).toBeInTheDocument();
+
+    rerender(
+      <AppMainContent {...baseProps} activeTab="domains" domainRequestsInitialScope="all" />
+    );
+    expect(screen.getByText('Domains view all')).toBeInTheDocument();
   });
 });

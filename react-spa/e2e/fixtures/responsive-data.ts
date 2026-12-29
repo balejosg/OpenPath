@@ -46,10 +46,35 @@ const groups = [
   group('rg-off', 'retired-group', 'Retired group', false),
 ];
 
+const noGroupMachines = [
+  {
+    id: 'rr-3-m1',
+    hostname: 'pc-03',
+    lastSeen: iso(-1),
+    status: 'online',
+  },
+];
+
+const disabledGroupMachines = [
+  {
+    id: 'rr-4-m1',
+    hostname: 'pc-04',
+    lastSeen: iso(-1),
+    status: 'online',
+  },
+];
+
+const absentMachines = [
+  { id: 'rr-5-m1', hostname: 'pc-05-1', lastSeen: iso(-2), status: 'online' },
+  { id: 'rr-5-m2', hostname: 'pc-05-2', lastSeen: iso(-3), status: 'online' },
+  { id: 'rr-5-m3', hostname: 'pc-05-3', lastSeen: iso(-4), status: 'online' },
+  { id: 'rr-5-m4', hostname: 'pc-05-absent', lastSeen: iso(-10 * 24), status: 'offline' },
+];
+
 const classrooms = Array.from({ length: 24 }, (_, index) => {
   const id = `rr-${String(index + 1)}`;
   const name = index === 0 ? LONG_CLASSROOM_NAME : `Room ${String(index + 1).padStart(2, '0')}`;
-  const machines =
+  const firstMachines =
     index === 0
       ? MACHINE_HOSTNAMES.map((hostname, machine) => ({
           id: `${id}-m${String(machine + 1)}`,
@@ -71,17 +96,47 @@ const classrooms = Array.from({ length: 24 }, (_, index) => {
             : {}),
         }))
       : [];
+  const machines =
+    index === 0
+      ? firstMachines
+      : index === 2
+        ? noGroupMachines
+        : index === 3
+          ? disabledGroupMachines
+          : index === 4
+            ? absentMachines
+            : [];
+  const groupState =
+    index === 2
+      ? {
+          defaultGroupId: null,
+          defaultGroupDisplayName: null,
+          currentGroupId: null,
+          currentGroupDisplayName: null,
+          currentGroupSource: 'none',
+        }
+      : index === 3
+        ? {
+            defaultGroupId: 'rg-off',
+            defaultGroupDisplayName: 'Retired group',
+            currentGroupId: 'rg-off',
+            currentGroupDisplayName: 'Retired group',
+            currentGroupSource: 'default',
+          }
+        : {
+            defaultGroupId: 'rg-long',
+            defaultGroupDisplayName: LONG_GROUP_NAME,
+            currentGroupId: 'rg-long',
+            currentGroupDisplayName: LONG_GROUP_NAME,
+            currentGroupSource: 'default',
+          };
   return {
     id,
     name,
     displayName: name,
-    defaultGroupId: 'rg-long',
-    defaultGroupDisplayName: LONG_GROUP_NAME,
     activeGroup: null,
     activeGroupId: null,
-    currentGroupId: 'rg-long',
-    currentGroupDisplayName: LONG_GROUP_NAME,
-    currentGroupSource: 'default',
+    ...groupState,
     status: index % 5 === 4 ? 'degraded' : 'operational',
     machineCount: machines.length,
     onlineMachineCount: machines.filter((machine) => machine.status === 'online').length,
@@ -333,6 +388,7 @@ const reads: Record<string, (input: Input) => unknown> = {
   'users.list': () => users,
   'requests.list': (input) =>
     requests.filter((r) => input.status === undefined || r.status === input.status),
+  'requests.stats': () => ({ total: 6, pending: 3, approved: 2, rejected: 1 }),
   'requests.listGroups': () => groups.map((g) => ({ id: g.id, name: g.name, path: g.name })),
 };
 

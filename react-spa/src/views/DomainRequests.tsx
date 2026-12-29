@@ -22,14 +22,17 @@ interface DomainRequestsProps {
   canDeleteRequests?: boolean;
   /** Without it the history does not offer to open a group's rules. */
   onNavigateToRules?: (group: RulesGroupTarget) => void;
+  /** Opens the screen on All groups, kept even for admins with groups of their own. */
+  initialScope?: 'all';
 }
 
 export default function DomainRequests({
   canDeleteRequests = true,
   onNavigateToRules,
+  initialScope,
 }: DomainRequestsProps) {
   const t = useT();
-  const viewModel = useDomainRequestsViewModel({ canDeleteRequests });
+  const viewModel = useDomainRequestsViewModel({ canDeleteRequests, initialScope });
   const [activeTab, setActiveTab] = useState<RequestsTab>('pending');
   // Here rather than in the history, so an undo survives a change of tab.
   const { toasts, dismissToast, success, error } = useToast();

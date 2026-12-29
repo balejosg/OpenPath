@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { trpc } from '../lib/trpc';
 import { getCurrentUser } from '../lib/auth';
 import { getGroupLabel, isGroupEnabledLike, partitionGroupsByOwnership } from '../lib/groups';
+import { toQuerySourceState } from '../lib/query-source-state';
 
 type GroupsListOutput = Awaited<ReturnType<typeof trpc.groups.list.query>>;
 type AllowedGroup = GroupsListOutput[number];
@@ -22,10 +23,13 @@ function isGroupEnabled(group: AllowedGroup): boolean {
   return isGroupEnabledLike(maybe);
 }
 
-export function useAllowedGroups() {
+export function useAllowedGroups(hookOptions?: { refetchOnWindowFocus?: boolean }) {
   const query = useQuery({
     queryKey: ['groups.list'],
     queryFn: () => trpc.groups.list.query(),
+    ...(hookOptions?.refetchOnWindowFocus !== undefined
+      ? { refetchOnWindowFocus: hookOptions.refetchOnWindowFocus }
+      : {}),
   });
 
   const groups = query.data ?? EMPTY_GROUPS;
@@ -65,6 +69,7 @@ export function useAllowedGroups() {
     ownGroupIds,
     isLoading,
     error,
+    source: toQuerySourceState(query),
     refetch: query.refetch,
   };
 }

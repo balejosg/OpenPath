@@ -8,12 +8,18 @@ interface UseAdminGroupScopeOptions {
   groups: DomainRequestGroup[];
   admin: boolean;
   currentUserId: string | null;
+  initialScope?: 'all';
 }
 
 /** Group filtering of the requests screen: admins can narrow it to the groups they own. */
-export function useAdminGroupScope({ groups, admin, currentUserId }: UseAdminGroupScopeOptions) {
-  const [scopeFilter, setScopeFilterState] = useState<ScopeFilter>('all');
-  const [hasUserSelectedScope, setHasUserSelectedScope] = useState(false);
+export function useAdminGroupScope({
+  groups,
+  admin,
+  currentUserId,
+  initialScope,
+}: UseAdminGroupScopeOptions) {
+  const [scopeFilter, setScopeFilterState] = useState<ScopeFilter>(initialScope ?? 'all');
+  const [hasUserSelectedScope, setHasUserSelectedScope] = useState(initialScope === 'all');
   const [groupFilter, setGroupFilter] = useState('');
 
   const ownGroupIds = useMemo(() => {

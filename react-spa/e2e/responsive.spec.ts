@@ -312,11 +312,20 @@ for (const { screen, language } of ADMIN_WALKS) {
         async () => {
           await page.goto('./');
           await loaded(page.getByTestId('dashboard-classroom-rr-1'));
-          await loaded(page.getByText('Responsive Group'));
-          await expect(page.getByTestId('stat-value-skeleton')).toHaveCount(0);
+          await loaded(page.getByRole('region', { name: t('dashboard.overview.attention.title') }));
           return undefined;
         },
-        (scope) => buttons(scope, t('dashboard.quickAccess.manageRules'))
+        (scope) => ({
+          [t('dashboard.overview.action.openClassroom')]: scope.getByRole('button', {
+            name: startingWith(t('dashboard.overview.action.openClassroom')),
+          }),
+          [t('dashboard.overview.action.viewComputers')]: scope.getByRole('button', {
+            name: startingWith(t('dashboard.overview.action.viewComputers')),
+          }),
+          [t('dashboard.overview.action.review')]: scope.getByRole('button', {
+            name: startingWith(t('dashboard.overview.action.review')),
+          }),
+        })
       );
       await check(
         'classroom-list',

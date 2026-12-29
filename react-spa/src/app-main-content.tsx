@@ -28,10 +28,14 @@ interface AppMainContentProps {
   selectedGroup: SelectedGroup | null;
   onBackFromRules: () => void;
   onInitialSelectedClassroomIdConsumed: () => void;
-  onNavigateToClassroom: (classroom: { id: string; name: string }) => void;
+  onNavigateToClassroom: (
+    classroom: { id: string; name: string },
+    tab?: 'machines' | 'apps'
+  ) => void;
   onNavigateToRules: (group: SelectedGroup) => void;
   onNavigateToGroups?: () => void;
-  onNavigateToDomainRequests?: () => void;
+  onNavigateToDomainRequests?: (options?: { scope: 'all' }) => void;
+  domainRequestsInitialScope?: 'all';
 }
 
 export function getTitleForTab(
@@ -89,14 +93,13 @@ const AppMainContent: FC<AppMainContentProps> = ({
   onNavigateToRules,
   onNavigateToGroups,
   onNavigateToDomainRequests,
+  domainRequestsInitialScope,
 }) => {
   switch (activeTab) {
     case 'dashboard':
       return admin ? (
         <Dashboard
-          onNavigateToRules={onNavigateToRules}
           onNavigateToClassroom={onNavigateToClassroom}
-          onNavigateToGroups={onNavigateToGroups}
           onNavigateToDomainRequests={onNavigateToDomainRequests}
         />
       ) : (
@@ -144,7 +147,11 @@ const AppMainContent: FC<AppMainContentProps> = ({
       return <Settings />;
     case 'domains':
       return admin ? (
-        <DomainRequests onNavigateToRules={onNavigateToRules} />
+        <DomainRequests
+          key={domainRequestsInitialScope ?? 'normal'}
+          onNavigateToRules={onNavigateToRules}
+          initialScope={domainRequestsInitialScope}
+        />
       ) : (
         <TeacherDashboard
           onNavigateToRules={onNavigateToRules}
@@ -155,9 +162,7 @@ const AppMainContent: FC<AppMainContentProps> = ({
     default:
       return admin ? (
         <Dashboard
-          onNavigateToRules={onNavigateToRules}
           onNavigateToClassroom={onNavigateToClassroom}
-          onNavigateToGroups={onNavigateToGroups}
           onNavigateToDomainRequests={onNavigateToDomainRequests}
         />
       ) : (

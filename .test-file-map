@@ -122,7 +122,9 @@ dashboard/src/api-client.ts|dashboard/tests/client.test.ts,dashboard/tests/api.t
 dashboard/src/api-client-auth.ts|dashboard/tests/client.test.ts,dashboard/tests/api.test.ts
 dashboard/src/api-client-groups.ts|dashboard/tests/client.test.ts,dashboard/tests/api.test.ts
 dashboard/src/api-client-types.ts|dashboard/tests/client.test.ts,dashboard/tests/api.test.ts
-react-spa/src/components/dashboard/DashboardQuickAccessSection.tsx|react-spa/src/views/__tests__/Dashboard.test.tsx
+react-spa/src/components/dashboard/DashboardAttentionList.tsx|react-spa/src/views/__tests__/Dashboard.test.tsx
+react-spa/src/components/dashboard/DashboardClassroomList.tsx|react-spa/src/views/__tests__/Dashboard.test.tsx
+react-spa/src/components/dashboard/DashboardStatusHeader.tsx|react-spa/src/views/__tests__/Dashboard.test.tsx
 react-spa/src/components/classrooms/ClassroomListPane.tsx|react-spa/src/views/__tests__/Classrooms.test.tsx
 react-spa/src/components/classrooms/NewClassroomModal.tsx|react-spa/src/views/__tests__/Classrooms.test.tsx
 react-spa/src/components/classrooms/EnrollClassroomModal.tsx|react-spa/src/views/__tests__/Classrooms.test.tsx
@@ -152,7 +154,6 @@ react-spa/src/hooks/useRuleTableSort.ts|react-spa/src/components/__tests__/Rules
 react-spa/src/hooks/useHierarchicalRulesGroups.ts|react-spa/src/components/__tests__/HierarchicalRulesTable.test.tsx
 react-spa/src/components/BulkImportModal.tsx|react-spa/src/components/__tests__/BulkImportModal.test.tsx
 react-spa/src/hooks/useUsersViewModel.ts|react-spa/src/views/__tests__/Users.test.tsx
-react-spa/src/hooks/useDashboardViewModel.ts|react-spa/src/views/__tests__/Dashboard.test.tsx
 react-spa/src/views/TeacherDashboard.tsx|react-spa/src/views/__tests__/TeacherDashboard.test.tsx
 react-spa/src/hooks/useTeacherDashboardViewModel.ts|react-spa/src/views/__tests__/TeacherDashboard.test.tsx
 react-spa/src/components/teacher/TeacherDashboardHero.tsx|react-spa/src/views/__tests__/TeacherDashboard.test.tsx

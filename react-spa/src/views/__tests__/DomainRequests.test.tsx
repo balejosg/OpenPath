@@ -27,8 +27,8 @@ const findInTable = async (text: string) =>
 
 let queryClient: ReturnType<typeof renderWithQueryClient>['queryClient'] | null = null;
 
-function renderDomainRequests() {
-  const rendered = renderWithQueryClient(<DomainRequests />);
+function renderDomainRequests(props: { initialScope?: 'all' } = {}) {
+  const rendered = renderWithQueryClient(<DomainRequests {...props} />);
   queryClient = rendered.queryClient;
   return rendered;
 }
@@ -391,6 +391,70 @@ describe('DomainRequests - Original group approval', () => {
     expect(await findInTable('other.example.com')).toBeInTheDocument();
     expect(screen.getAllByText('Teacher Two').length).toBeGreaterThan(0);
     expect(table().getByText('No owner')).toBeInTheDocument();
+  });
+
+  it('keeps admins with own groups on All groups when opened with initialScope all', async () => {
+    mockIsAdmin.mockReturnValue(true);
+    mockGetCurrentUser.mockReturnValue({ id: 'admin-1' });
+    mockListGroups.mockResolvedValue([
+      {
+        id: 'group-1',
+        path: 'group-1',
+        name: 'My Group',
+        ownerUserId: 'admin-1',
+        ownerName: 'Admin One',
+      },
+      {
+        id: 'group-2',
+        path: 'group-2',
+        name: 'Other Group',
+        ownerUserId: 'teacher-2',
+        ownerName: 'Teacher Two',
+      },
+    ]);
+    const requests = [
+      {
+        id: 'req-own',
+        domain: 'own.example.com',
+        reason: 'Need for class',
+        requesterEmail: 'teacher@example.com',
+        groupId: 'group-1',
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        resolvedAt: null,
+        resolvedBy: null,
+      },
+      {
+        id: 'req-other',
+        domain: 'other.example.com',
+        reason: 'Need for class',
+        requesterEmail: 'teacher@example.com',
+        groupId: 'group-2',
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        resolvedAt: null,
+        resolvedBy: null,
+      },
+    ];
+    mockListRequests.mockResolvedValue(requests);
+
+    renderDomainRequests({ initialScope: 'all' });
+
+    const allButton = await screen.findByRole('button', { name: /all groups/i });
+    const myButton = screen.getByRole('button', { name: /my groups/i });
+    await waitFor(() => {
+      expect(allButton).toHaveAttribute('aria-pressed', 'true');
+    });
+    expect(myButton).toHaveAttribute('aria-pressed', 'false');
+    expect(await findInTable('other.example.com')).toBeInTheDocument();
+
+    fireEvent.click(myButton);
+    expect(myButton).toHaveAttribute('aria-pressed', 'true');
+    expect(allButton).toHaveAttribute('aria-pressed', 'false');
+    expect(await findInTable('own.example.com')).toBeInTheDocument();
+    expect(screen.queryByText('other.example.com')).not.toBeInTheDocument();
   });
 
   it('opens admins with no own groups on All groups', async () => {

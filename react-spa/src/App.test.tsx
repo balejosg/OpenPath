@@ -73,13 +73,22 @@ vi.mock('./views/Dashboard', () => ({
   default: ({
     onNavigateToClassroom,
     onNavigateToGroups,
+    onNavigateToRules,
     onNavigateToDomainRequests,
   }: {
     onNavigateToGroups?: () => void;
-    onNavigateToDomainRequests?: () => void;
-    onNavigateToClassroom?: (classroom: { id: string; name: string }) => void;
+    onNavigateToRules?: () => void;
+    onNavigateToDomainRequests?: (options?: unknown) => void;
+    onNavigateToClassroom?: (
+      classroom: { id: string; name: string },
+      tab?: 'machines' | 'apps'
+    ) => void;
   }) => (
     <>
+      <div>
+        Dashboard legacy props {String(onNavigateToGroups !== undefined)}{' '}
+        {String(onNavigateToRules !== undefined)}
+      </div>
       <button
         onClick={() =>
           onNavigateToClassroom?.({
@@ -90,8 +99,37 @@ vi.mock('./views/Dashboard', () => ({
       >
         Abrir Informatica 3
       </button>
-      <button onClick={onNavigateToGroups}>Tarjeta grupos</button>
-      <button onClick={onNavigateToDomainRequests}>Tarjeta solicitudes</button>
+      <button
+        onClick={() =>
+          onNavigateToClassroom?.(
+            {
+              id: 'classroom-3',
+              name: 'Informatica 3',
+            },
+            'machines'
+          )
+        }
+      >
+        Abrir equipos Informatica 3
+      </button>
+      <button
+        onClick={() =>
+          onNavigateToClassroom?.(
+            {
+              id: 'classroom-3',
+              name: 'Informatica 3',
+            },
+            'apps'
+          )
+        }
+      >
+        Abrir apps Informatica 3
+      </button>
+      <button onClick={() => onNavigateToDomainRequests?.()}>Tarjeta solicitudes</button>
+      <button onClick={() => onNavigateToDomainRequests?.({ scope: 'all' })}>
+        Solicitudes todas
+      </button>
+      <button onClick={(event) => onNavigateToDomainRequests?.(event)}>Solicitudes evento</button>
     </>
   ),
 }));
@@ -251,7 +289,12 @@ vi.mock('./views/Settings', () => ({
 }));
 
 vi.mock('./views/DomainRequests', () => ({
-  default: () => <div>DomainRequests</div>,
+  default: ({ initialScope }: { initialScope?: 'all' }) => (
+    <div>
+      <div>DomainRequests</div>
+      <div>Scope {initialScope ?? 'normal'}</div>
+    </div>
+  ),
 }));
 
 vi.mock('./views/RulesManager', () => ({
@@ -274,15 +317,85 @@ describe('App', () => {
     window.localStorage.clear();
   });
 
-  it('navigates from the dashboard stat cards to groups and requests', () => {
+  it('navigates from the dashboard to requests and does not pass retired dashboard props', () => {
     render(<App />);
 
-    fireEvent.click(screen.getByText('Tarjeta grupos'));
-    expect(screen.getByRole('heading', { name: 'Groups' })).toBeInTheDocument();
+    expect(screen.getByText('Dashboard legacy props false false')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('Ir dashboard'));
     fireEvent.click(screen.getByText('Tarjeta solicitudes'));
     expect(screen.getByText('DomainRequests')).toBeInTheDocument();
+    expect(screen.getByText('Scope normal')).toBeInTheDocument();
+  });
+
+  it('opens a classroom from the dashboard with machines, apps or no tab and can ask again', async () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByText('Abrir equipos Informatica 3'));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/classrooms/classroom-3');
+      expect(screen.getByText('Tab machines')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Ir dashboard'));
+    fireEvent.click(screen.getByText('Abrir apps Informatica 3'));
+    await waitFor(() => {
+      expect(screen.getByText('Tab apps')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Ir dashboard'));
+    fireEvent.click(screen.getByText('Abrir apps Informatica 3'));
+    await waitFor(() => {
+      expect(screen.getByText('Tab apps')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Ir dashboard'));
+    fireEvent.click(screen.getByText('Abrir Informatica 3'));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/classrooms/classroom-3');
+      expect(screen.getByText('Tab default')).toBeInTheDocument();
+    });
+  });
+
+  it('opens requests on All from the dashboard and comes back to normal from the sidebar', async () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByText('Solicitudes todas'));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/domain-requests');
+      expect(screen.getByText('Scope all')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Ir dashboard'));
+    fireEvent.click(screen.getByText('Ir dominios'));
+    await waitFor(() => {
+      expect(screen.getByText('Scope normal')).toBeInTheDocument();
+    });
+  });
+
+  it('only honours the exact all scope and forgets it when a classroom opens', async () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByText('Solicitudes evento'));
+    await waitFor(() => {
+      expect(screen.getByText('Scope normal')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Ir dashboard'));
+    fireEvent.click(screen.getByText('Solicitudes todas'));
+    await waitFor(() => {
+      expect(screen.getByText('Scope all')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Aviso de aplicacion'));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/classrooms/classroom-2');
+      expect(screen.getByText('Tab apps')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Ir dominios'));
+    await waitFor(() => {
+      expect(screen.getByText('Scope normal')).toBeInTheDocument();
+    });
   });
 
   it('passes the pending domain request count to the sidebar', () => {

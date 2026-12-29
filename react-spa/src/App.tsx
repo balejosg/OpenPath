@@ -42,11 +42,13 @@ const AppContent: React.FC = () => {
   // The open classroom is the one the path names.
   const [pathname, setPathname] = useState(initialPathname);
   const openClassroomId = getClassroomIdFromPathname(pathname);
-  // What an application request in the bell asks the classrooms view for, once.
-  const [appRequest, setAppRequest] = useState<{
+  // What the bell or a dashboard notice asks the classrooms view for, once.
+  const [classroomTabRequest, setClassroomTabRequest] = useState<{
     classroomId: string;
     tab: ClassroomDetailTabRequest;
   } | null>(null);
+  // Scope a dashboard notice asked the requests view to open with, once.
+  const [domainRequestsScope, setDomainRequestsScope] = useState<'all' | null>(null);
   const isAuthRef = useRef(isAuth);
 
   useEffect(() => {
@@ -64,7 +66,8 @@ const AppContent: React.FC = () => {
   const showPathname = useCallback((nextPathname: string) => {
     setActiveTab(getTabFromPathname(nextPathname));
     setPathname(nextPathname);
-    setAppRequest(null);
+    setClassroomTabRequest(null);
+    setDomainRequestsScope(null);
   }, []);
 
   useEffect(() => {
@@ -146,12 +149,14 @@ const AppContent: React.FC = () => {
 
   // Handle navigation to rules manager
   const handleNavigateToRules = (group: SelectedGroup) => {
+    setDomainRequestsScope(null);
     setSelectedGroup(group);
     setActiveTab('rules');
   };
 
   // Handle back from rules manager
   const handleBackFromRules = () => {
+    setDomainRequestsScope(null);
     setSelectedGroup(null);
     setActiveTab('groups');
   };
@@ -169,6 +174,7 @@ const AppContent: React.FC = () => {
 
     setPathname(nextPath);
     setActiveTab('classrooms');
+    setDomainRequestsScope(null);
   };
 
   const handleCloseClassroom = () => {
@@ -183,26 +189,44 @@ const AppContent: React.FC = () => {
     }
   };
 
-  const handleNavigateToClassroom = (classroom: { id: string; name: string }) => {
-    setAppRequest(null);
-    showClassroom(classroom.id);
-  };
-
-  const handleOpenAppRequest = (classroomId: string) => {
-    setAppRequest({ classroomId, tab: { tab: 'apps' } });
+  const openClassroomWithTab = (classroomId: string, tab?: 'machines' | 'apps') => {
+    setClassroomTabRequest(tab ? { classroomId, tab: { tab } } : null);
     showClassroom(classroomId);
   };
 
-  const handleAppRequestConsumed = () => setAppRequest(null);
+  const handleNavigateToClassroom = (
+    classroom: { id: string; name: string },
+    tab?: 'machines' | 'apps'
+  ) => {
+    openClassroomWithTab(classroom.id, tab);
+  };
+
+  const handleOpenAppRequest = (classroomId: string) => {
+    openClassroomWithTab(classroomId, 'apps');
+  };
+
+  const handleClassroomTabRequestConsumed = () => setClassroomTabRequest(null);
 
   const handleSidebarTabChange = (tab: string) => {
-    setAppRequest(null);
+    setClassroomTabRequest(null);
+    setDomainRequestsScope(null);
     setPathname(getPathForTab(tab));
     if (tab === 'classrooms' && getClassroomIdFromPathname(window.location.pathname) !== null) {
       window.history.pushState(null, '', getPathForClassroom(null));
     }
     setActiveTab(tab);
     setSidebarOpen(false);
+  };
+
+  const handleNavigateToDomainRequests = (options?: unknown) => {
+    const scope =
+      options !== null &&
+      typeof options === 'object' &&
+      (options as { scope?: unknown }).scope === 'all'
+        ? 'all'
+        : null;
+    handleSidebarTabChange('domains');
+    setDomainRequestsScope(scope);
   };
 
   const admin = isAdmin();
@@ -270,18 +294,19 @@ const AppContent: React.FC = () => {
             <AppMainContent
               activeTab={activeTab}
               admin={admin}
-              pendingSelectedClassroomId={appRequest?.classroomId ?? null}
-              pendingClassroomDetailTab={appRequest?.tab ?? null}
+              pendingSelectedClassroomId={classroomTabRequest?.classroomId ?? null}
+              pendingClassroomDetailTab={classroomTabRequest?.tab ?? null}
               openClassroomId={openClassroomId}
               onOpenClassroom={showClassroom}
               onCloseClassroom={handleCloseClassroom}
               selectedGroup={selectedGroup}
               onBackFromRules={handleBackFromRules}
-              onInitialSelectedClassroomIdConsumed={handleAppRequestConsumed}
+              onInitialSelectedClassroomIdConsumed={handleClassroomTabRequestConsumed}
               onNavigateToClassroom={handleNavigateToClassroom}
               onNavigateToRules={handleNavigateToRules}
               onNavigateToGroups={() => handleSidebarTabChange('groups')}
-              onNavigateToDomainRequests={() => handleSidebarTabChange('domains')}
+              onNavigateToDomainRequests={handleNavigateToDomainRequests}
+              domainRequestsInitialScope={domainRequestsScope ?? undefined}
             />
           </div>
         </main>

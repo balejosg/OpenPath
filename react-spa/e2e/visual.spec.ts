@@ -5,9 +5,178 @@
  * Run with: npx playwright test visual.spec.ts --update-snapshots to create baselines.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { DashboardPage, GroupsPage, DomainRequestsPage } from './fixtures/page-objects';
+import { mockResponsiveData } from './fixtures/responsive-data';
 import { loginAsAdmin, waitForNetworkIdle } from './fixtures/test-utils';
+
+type Read = (input: Record<string, unknown>) => unknown;
+
+async function mockDashboardReads(page: Page, empty: boolean): Promise<void> {
+  const now = Date.now();
+  const hoursAgo = (hours: number): string => new Date(now - hours * 3_600_000).toISOString();
+  const daysAgo = (days: number): string => new Date(now - days * 86_400_000).toISOString();
+
+  const fixedClassrooms = [
+    {
+      id: 'fixed-library',
+      name: 'Biblioteca',
+      displayName: 'Biblioteca',
+      defaultGroupId: 'fixed-general',
+      defaultGroupDisplayName: 'General',
+      activeGroup: null,
+      activeGroupId: null,
+      currentGroupId: 'fixed-general',
+      currentGroupDisplayName: 'General',
+      currentGroupSource: 'default',
+      status: 'operational',
+      machineCount: 10,
+      onlineMachineCount: 0,
+      computerCount: 10,
+      machines: [
+        {
+          id: 'fixed-library-m1',
+          hostname: 'PC-01',
+          lastSeen: '2020-12-19T12:00:00.000Z',
+          status: 'offline',
+        },
+      ],
+    },
+    {
+      id: 'fixed-it2',
+      name: 'Informática 2',
+      displayName: 'Informática 2',
+      defaultGroupId: null,
+      defaultGroupDisplayName: null,
+      activeGroup: null,
+      activeGroupId: null,
+      currentGroupId: null,
+      currentGroupDisplayName: null,
+      currentGroupSource: 'none',
+      status: 'operational',
+      machineCount: 2,
+      onlineMachineCount: 1,
+      computerCount: 2,
+      machines: [],
+    },
+    {
+      id: 'fixed-workshop',
+      name: 'Taller',
+      displayName: 'Taller',
+      defaultGroupId: 'fixed-off',
+      defaultGroupDisplayName: 'FP',
+      activeGroup: null,
+      activeGroupId: null,
+      currentGroupId: 'fixed-off',
+      currentGroupDisplayName: 'FP',
+      currentGroupSource: 'schedule',
+      status: 'operational',
+      machineCount: 4,
+      onlineMachineCount: 3,
+      computerCount: 4,
+      machines: [
+        { id: 'fixed-workshop-m1', hostname: 'PC07', lastSeen: daysAgo(10), status: 'offline' },
+        { id: 'fixed-workshop-m2', hostname: 'PC08', lastSeen: hoursAgo(1), status: 'online' },
+        { id: 'fixed-workshop-m3', hostname: 'PC09', lastSeen: hoursAgo(2), status: 'online' },
+        { id: 'fixed-workshop-m4', hostname: 'PC10', lastSeen: hoursAgo(3), status: 'online' },
+      ],
+    },
+  ];
+
+  const fixedGroups = [
+    {
+      id: 'fixed-general',
+      name: 'General',
+      displayName: 'General sites',
+      enabled: true,
+      status: 'Active',
+      whitelistCount: 10,
+      blockedSubdomainCount: 1,
+      blockedPathCount: 1,
+    },
+    {
+      id: 'fixed-off',
+      name: 'FP',
+      displayName: 'Vocational training',
+      enabled: false,
+      status: 'Inactive',
+      whitelistCount: 5,
+      blockedSubdomainCount: 0,
+      blockedPathCount: 0,
+    },
+  ];
+
+  const fixedAppRequests = [
+    {
+      id: 'fixed-app-request',
+      classroomId: 'fixed-library',
+      publisherName: 'O=School',
+      publisherOrganization: 'School Foundation',
+      productName: 'Math Lab',
+      displayName: 'Math Lab 2026',
+      sampleBinary: 'math-lab.exe',
+      reason: 'Needed for class',
+      clientVersion: '1.0.0',
+      status: 'pending',
+      requestCount: 1,
+      machineHostnames: ['PC-01'],
+      createdAt: hoursAgo(2),
+      updatedAt: hoursAgo(2),
+      resolvedAt: null,
+      resolvedBy: null,
+      resolutionNote: null,
+      interpreterWarning: false,
+    },
+  ];
+
+  const reads: Record<string, Read> = empty
+    ? {
+        'classrooms.list': () => [],
+        'groups.list': () => [],
+        'requests.stats': () => ({ total: 0, pending: 0, approved: 0, rejected: 0 }),
+        'classrooms.listAppRequests': () => [],
+        'requests.list': () => [],
+      }
+    : {
+        'classrooms.list': () => fixedClassrooms,
+        'groups.list': () => fixedGroups,
+        'requests.stats': () => ({ total: 7, pending: 3, approved: 2, rejected: 2 }),
+        'classrooms.listAppRequests': () => fixedAppRequests,
+        'requests.list': () => [],
+      };
+
+  await mockResponsiveData(page, reads);
+}
+
+async function hideLastCheck(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    for (const element of document.querySelectorAll('main *')) {
+      if (element.childElementCount > 0) continue;
+      const text = element.textContent?.trim() ?? '';
+      if (text.startsWith('Last check:') || text.startsWith('Última comprobación:')) {
+        (element as HTMLElement).style.display = 'none';
+      }
+    }
+  });
+}
+
+async function loadMockedDashboard(page: Page, empty: boolean): Promise<void> {
+  await mockDashboardReads(page, empty);
+  await page.reload();
+  await waitForNetworkIdle(page);
+  if (empty) {
+    await expect(page.getByTestId('dashboard-system-status')).toHaveText(
+      /^(No alerts|Sin avisos)$/
+    );
+    await expect(
+      page.getByText(/No classrooms configured\.|No hay aulas configuradas\./)
+    ).toBeVisible();
+  } else {
+    await expect(page.getByTestId('dashboard-system-status')).toHaveText(/^5 (alerts|avisos)$/);
+    await expect(page.getByTestId('dashboard-classroom-fixed-library')).toBeVisible();
+  }
+  await hideLastCheck(page);
+}
 
 test.describe('Visual Regression - Login Page', () => {
   test('login page desktop @visual', async ({ page }) => {
@@ -109,96 +278,34 @@ test.describe('Visual Regression - Dashboard', () => {
 
   test('dashboard desktop @visual', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
-    await new DashboardPage(page).goto();
-    await waitForNetworkIdle(page);
-    await page.waitForTimeout(1000); // Wait for charts to render
+    await loadMockedDashboard(page, false);
+    await page.waitForTimeout(300);
 
     await expect(page).toHaveScreenshot('dashboard-desktop.png', {
-      maxDiffPixelRatio: 0.04, // Dashboard includes dynamic timestamps/data
+      maxDiffPixelRatio: 0.01,
       animations: 'disabled',
     });
   });
 
   test('dashboard mobile @visual', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
-    await new DashboardPage(page).goto();
-    await waitForNetworkIdle(page);
-    await page.waitForTimeout(1000);
+    await loadMockedDashboard(page, false);
+    await page.waitForTimeout(300);
 
     await expect(page).toHaveScreenshot('dashboard-mobile.png', {
-      maxDiffPixelRatio: 0.04, // Dashboard includes dynamic timestamps/data
+      maxDiffPixelRatio: 0.01,
       animations: 'disabled',
+      fullPage: true,
     });
   });
 
   test('dashboard empty state @visual', async ({ page }) => {
-    // Mock empty data for the dashboard by patching tRPC responses.
-    await page.route('**/trpc/**', async (route) => {
-      const url = new URL(route.request().url());
-      const pathname = url.pathname;
-      const marker = '/trpc/';
-      const markerIndex = pathname.indexOf(marker);
-      if (markerIndex < 0) {
-        await route.continue();
-        return;
-      }
-
-      const proceduresPart = pathname.slice(markerIndex + marker.length);
-      const procedures = proceduresPart.split(',').filter(Boolean);
-
-      const response = await route.fetch();
-      const contentType = response.headers()['content-type'] || '';
-      if (!contentType.includes('application/json')) {
-        await route.fulfill({ response });
-        return;
-      }
-
-      const originalBody: unknown = await response.json();
-
-      const setJson = (entry: unknown, value: unknown): unknown => {
-        if (!entry || typeof entry !== 'object') return entry;
-        const e = entry as { result?: { data?: Record<string, unknown> } };
-        if (!e.result || typeof e.result !== 'object') return entry;
-        const result = e.result as { data?: Record<string, unknown> };
-        if (!result.data || typeof result.data !== 'object') {
-          result.data = {};
-        }
-        (result.data as Record<string, unknown>).json = value;
-        return entry;
-      };
-
-      const patchOne = (entry: unknown, procedure: string): unknown => {
-        switch (procedure) {
-          case 'groups.stats':
-            return setJson(entry, { groupCount: 0, whitelistCount: 0, blockedCount: 0 });
-          case 'requests.stats':
-            return setJson(entry, { pending: 0, approved: 0, rejected: 0 });
-          case 'groups.systemStatus':
-            return setJson(entry, { totalGroups: 0, activeGroups: 0, pausedGroups: 0 });
-          case 'groups.list':
-            return setJson(entry, []);
-          case 'classrooms.list':
-            return setJson(entry, []);
-          default:
-            return entry;
-        }
-      };
-
-      const patchedBody = Array.isArray(originalBody)
-        ? originalBody.map((entry, i) => patchOne(entry, procedures[i] ?? proceduresPart))
-        : patchOne(originalBody, proceduresPart);
-
-      await route.fulfill({ response, json: patchedBody });
-    });
-
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.reload();
-    await new DashboardPage(page).goto();
-    await waitForNetworkIdle(page).catch(() => {});
-    await page.waitForTimeout(500);
+    await loadMockedDashboard(page, true);
+    await page.waitForTimeout(300);
 
     await expect(page).toHaveScreenshot('dashboard-empty.png', {
-      maxDiffPixelRatio: 0.04,
+      maxDiffPixelRatio: 0.01,
       animations: 'disabled',
     });
   });
@@ -273,12 +380,11 @@ test.describe('Visual Regression - Dark Mode', () => {
 
     await loginAsAdmin(page);
     await page.setViewportSize({ width: 1280, height: 720 });
-    await new DashboardPage(page).goto();
-    await waitForNetworkIdle(page);
-    await page.waitForTimeout(1000);
+    await loadMockedDashboard(page, false);
+    await page.waitForTimeout(300);
 
     await expect(page).toHaveScreenshot('dashboard-dark-mode.png', {
-      maxDiffPixelRatio: 0.04,
+      maxDiffPixelRatio: 0.01,
       animations: 'disabled',
     });
   });

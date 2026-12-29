@@ -149,25 +149,11 @@ export class RegisterPage {
 
 export class DashboardPage {
   readonly page: Page;
-  readonly activeGroupsStat: Locator;
-  readonly allowedDomainsStat: Locator;
-  readonly blockedSitesStat: Locator;
-  readonly pendingRequestsStat: Locator;
-  readonly systemStatusBanner: Locator;
-  readonly auditFeed: Locator;
-  readonly trafficChart: Locator;
+  readonly header: Locator;
 
   constructor(page: Page) {
     this.page = page;
-    this.activeGroupsStat = page.getByText(/Grupos Activos|Active Groups/i).locator('..');
-    this.allowedDomainsStat = page.getByText(/Dominios Permitidos|Allowed Domains/i).locator('..');
-    this.blockedSitesStat = page.getByText(/Sitios Bloqueados|Blocked Sites/i).locator('..');
-    this.pendingRequestsStat = page
-      .getByText(/Solicitudes Pendientes|Pending Requests/i)
-      .locator('..');
-    this.systemStatusBanner = page.getByText(/Estado del Sistema|System Status/i);
-    this.auditFeed = page.getByText(/Auditoría Reciente|Recent Audit/i).locator('..');
-    this.trafficChart = page.locator('[data-testid="traffic-chart"]');
+    this.header = page.getByTestId('dashboard-system-status');
   }
 
   async goto() {
@@ -181,19 +167,7 @@ export class DashboardPage {
   }
 
   async expectLoaded() {
-    await expect(this.activeGroupsStat).toBeVisible();
-    await expect(this.systemStatusBanner).toBeVisible();
-  }
-
-  async getStatValue(statName: 'groups' | 'domains' | 'blocked' | 'pending'): Promise<string> {
-    const statMap = {
-      groups: this.activeGroupsStat,
-      domains: this.allowedDomainsStat,
-      blocked: this.blockedSitesStat,
-      pending: this.pendingRequestsStat,
-    };
-    const value = await statMap[statName].locator('text=/\\d+/').textContent();
-    return value || '0';
+    await expect(this.header).toBeVisible();
   }
 }
 

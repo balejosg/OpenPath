@@ -26,6 +26,44 @@ describe('useAdminGroupScope', () => {
     expect(result.current.groupOptions).toHaveLength(2);
   });
 
+  it('keeps an initially requested all scope after the own groups arrive and still allows changing it', () => {
+    const { result, rerender } = renderHook(
+      ({ groupList, initialScope }: { groupList: typeof groups; initialScope?: 'all' }) =>
+        useAdminGroupScope({
+          groups: groupList,
+          admin: true,
+          currentUserId: 'admin-1',
+          initialScope,
+        }),
+      {
+        initialProps: {
+          groupList: [] as typeof groups,
+          initialScope: 'all' as const,
+        },
+      }
+    );
+
+    expect(result.current.scopeFilter).toBe('all');
+    expect(result.current.groupOptions).toEqual([]);
+
+    rerender({ groupList: groups, initialScope: 'all' });
+    expect(result.current.scopeFilter).toBe('all');
+    expect(result.current.matchesGroup('group-2')).toBe(true);
+    expect(result.current.groupOptions).toHaveLength(2);
+
+    act(() => {
+      result.current.setScopeFilter('my');
+    });
+    expect(result.current.scopeFilter).toBe('my');
+    expect(result.current.matchesGroup('group-2')).toBe(false);
+
+    act(() => {
+      result.current.setScopeFilter('all');
+    });
+    expect(result.current.scopeFilter).toBe('all');
+    expect(result.current.matchesGroup('group-2')).toBe(true);
+  });
+
   it('does not narrow teachers and counts only pending requests', () => {
     const { result } = renderHook(() =>
       useAdminGroupScope({ groups, admin: false, currentUserId: 'admin-1' })

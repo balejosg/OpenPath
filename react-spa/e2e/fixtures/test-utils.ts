@@ -216,14 +216,7 @@ export async function clearAuth(context: BrowserContext): Promise<void> {
  * Use this instead of waitForURL since SPA uses state-based navigation
  */
 export async function waitForDashboard(page: Page, timeout = 15000): Promise<void> {
-  // Dashboard has "Estado del Sistema" banner and stat cards like "Grupos Activos"
-  await page
-    .getByText(
-      /Overview|Estado del Sistema|System Status|Grupos Activos|Active Groups|Dominios Permitidos|Allowed Domains/i
-    )
-    .filter({ visible: true })
-    .first()
-    .waitFor({ timeout });
+  await page.getByTestId('dashboard-system-status').waitFor({ timeout });
 }
 
 /**

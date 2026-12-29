@@ -45,9 +45,7 @@ describe('product i18n', () => {
   });
 
   it('covers dashboard and classroom visible copy in the product catalog', () => {
-    expect(translateProductText('es', 'dashboard.status.secure')).toBe(
-      'Estado del sistema: seguro'
-    );
+    expect(translateProductText('es', 'dashboard.overview.noNotices')).toBe('Sin avisos');
     expect(translateProductText('en', 'classrooms.list.title')).toBe('Classrooms');
     expect(translateProductText('en', 'classrooms.tabs.ariaLabel')).toBe(
       'Classroom detail sections'

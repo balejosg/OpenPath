@@ -1,12 +1,44 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dashboard from '../Dashboard';
 import { renderWithQueryClient } from '../../test-utils/query';
+import { OpenPathI18nProvider } from '../../i18n/product-i18n';
+
+const mocks = vi.hoisted(() => ({
+  classroomsList: vi.fn(),
+  groupsList: vi.fn(),
+  requestsStats: vi.fn(),
+  listAppRequests: vi.fn(),
+  reportError: vi.fn(),
+}));
+
+vi.mock('../../lib/trpc', () => ({
+  trpc: {
+    classrooms: {
+      list: { query: (): unknown => mocks.classroomsList() },
+      listAppRequests: { query: (input: unknown): unknown => mocks.listAppRequests(input) },
+    },
+    groups: {
+      list: { query: (): unknown => mocks.groupsList() },
+    },
+    requests: {
+      stats: { query: (): unknown => mocks.requestsStats() },
+    },
+  },
+}));
+
+vi.mock('../../lib/reportError', () => ({
+  reportError: (...args: unknown[]): unknown => mocks.reportError(...args),
+}));
 
 let queryClient: ReturnType<typeof renderWithQueryClient>['queryClient'] | null = null;
 
 function renderDashboard(props?: React.ComponentProps<typeof Dashboard>) {
-  const rendered = renderWithQueryClient(<Dashboard {...props} />);
+  const rendered = renderWithQueryClient(
+    <OpenPathI18nProvider locale="en">
+      <Dashboard {...props} />
+    </OpenPathI18nProvider>
+  );
   queryClient = rendered.queryClient;
   return rendered;
 }
@@ -16,538 +48,535 @@ afterEach(() => {
   queryClient = null;
 });
 
-// Mock trpc
-const mockStatsQuery = vi.fn();
-const mockRequestsStatsQuery = vi.fn();
-const mockSystemStatusQuery = vi.fn();
-const mockGroupsListQuery = vi.fn();
-const mockClassroomsListQuery = vi.fn();
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 
-vi.mock('../../lib/trpc', () => ({
-  trpc: {
-    groups: {
-      stats: { query: (): unknown => mockStatsQuery() },
-      list: { query: (): unknown => mockGroupsListQuery() },
-      systemStatus: { query: (): unknown => mockSystemStatusQuery() },
-    },
-    classrooms: {
-      list: { query: (): unknown => mockClassroomsListQuery() },
-    },
-    requests: {
-      stats: { query: (): unknown => mockRequestsStatsQuery() },
-    },
-  },
-}));
-
-describe('Overview', () => {
-  const mockGroups = [
-    {
-      id: 'group-1',
-      name: 'primaria',
-      displayName: 'Grupo Primaria',
-      enabled: true,
-      whitelistCount: 45,
-      blockedSubdomainCount: 5,
-      blockedPathCount: 3,
-      createdAt: '2024-01-15T10:00:00Z',
-      updatedAt: '2024-01-20T10:00:00Z',
-    },
-    {
-      id: 'group-2',
-      name: 'secundaria',
-      displayName: 'Grupo Secundaria',
-      enabled: true,
-      whitelistCount: 32,
-      blockedSubdomainCount: 2,
-      blockedPathCount: 1,
-      createdAt: '2024-01-10T10:00:00Z',
-      updatedAt: '2024-01-18T10:00:00Z',
-    },
-    {
-      id: 'group-3',
-      name: 'profesores',
-      displayName: 'Teacheres',
-      enabled: false,
-      whitelistCount: 12,
-      blockedSubdomainCount: 0,
-      blockedPathCount: 0,
-      createdAt: '2024-01-05T10:00:00Z',
-      updatedAt: '2024-01-05T10:00:00Z',
-    },
-  ];
-
-  const mockStats = {
-    groupCount: 3,
-    whitelistCount: 89,
-    blockedCount: 11,
+const classroomApi = (overrides: Record<string, unknown> = {}) => {
+  const name = typeof overrides.name === 'string' ? overrides.name : 'Aula 1';
+  return {
+    id: 'c1',
+    name,
+    displayName: name,
+    defaultGroupId: 'g1',
+    defaultGroupDisplayName: 'Grupo 1',
+    activeGroupId: null,
+    activeGroupUnrestricted: false,
+    currentGroupId: 'g1',
+    currentGroupDisplayName: 'Grupo 1',
+    currentGroupSource: 'default',
+    status: 'operational',
+    machineCount: 0,
+    onlineMachineCount: 0,
+    machines: [],
+    ...overrides,
   };
+};
 
-  const mockRequestStats = {
-    pending: 5,
-  };
+const groupApi = (overrides: Record<string, unknown> = {}) => ({
+  id: 'g1',
+  name: 'Grupo 1',
+  displayName: 'Descripción',
+  enabled: true,
+  status: 'Active',
+  whitelistCount: 0,
+  blockedSubdomainCount: 0,
+  blockedPathCount: 0,
+  ...overrides,
+});
 
-  const mockSystemStatus = {
-    enabled: true,
-    totalGroups: 3,
-    activeGroups: 2,
-    pausedGroups: 1,
-  };
+const stats = (pending: number) => ({ total: pending, pending, approved: 0, rejected: 0 });
 
-  const mockClassrooms = [
-    {
-      id: 'classroom-1',
-      name: 'Laboratorio A',
-      displayName: 'Laboratorio A',
-      defaultGroupId: 'group-1',
-      activeGroupId: null,
-      currentGroupId: 'group-1',
-      currentGroupSource: 'default',
-    },
-    {
-      id: 'classroom-2',
-      name: 'Aula 2',
-      displayName: 'Aula 2',
-      defaultGroupId: null,
-      activeGroupId: null,
-      currentGroupId: null,
-      currentGroupSource: 'none',
-    },
-  ];
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockStatsQuery.mockResolvedValue(mockStats);
-    mockRequestsStatsQuery.mockResolvedValue(mockRequestStats);
-    mockSystemStatusQuery.mockResolvedValue(mockSystemStatus);
-    mockGroupsListQuery.mockResolvedValue(mockGroups);
-    mockClassroomsListQuery.mockResolvedValue(mockClassrooms);
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
   });
+  return { promise, resolve, reject };
+}
 
-  it('renders stats cards', async () => {
-    renderDashboard();
-
-    await waitFor(() => {
-      expect(screen.getByText('Active groups')).toBeInTheDocument();
-      expect(screen.getByText('Allowed domains')).toBeInTheDocument();
-      expect(screen.getByText('Blocked sites')).toBeInTheDocument();
-      expect(screen.getByText('Pending requests')).toBeInTheDocument();
-    });
+function noGroupClassroom() {
+  return classroomApi({
+    id: 'c1',
+    name: 'Aula 1',
+    currentGroupId: null,
+    currentGroupDisplayName: null,
+    currentGroupSource: 'none',
+    defaultGroupId: null,
+    machineCount: 1,
   });
+}
 
-  it('renders system status banner', async () => {
-    renderDashboard();
+beforeEach(() => {
+  for (const fn of Object.values(mocks)) fn.mockReset();
+  mocks.classroomsList.mockResolvedValue([classroomApi()]);
+  mocks.groupsList.mockResolvedValue([groupApi()]);
+  mocks.requestsStats.mockResolvedValue(stats(0));
+  mocks.listAppRequests.mockResolvedValue([]);
+});
 
-    await waitFor(() => {
-      expect(screen.getByText('System status: secure')).toBeInTheDocument();
-    });
-  });
-
-  it('shows disabled system status when not enabled', async () => {
-    mockSystemStatusQuery.mockResolvedValue({
-      enabled: false,
-      totalGroups: 3,
-      activeGroups: 0,
-      pausedGroups: 3,
-    });
+describe('Dashboard header', () => {
+  it('shows only the checking status while loading', () => {
+    mocks.classroomsList.mockReturnValue(new Promise(() => undefined));
+    mocks.groupsList.mockReturnValue(new Promise(() => undefined));
+    mocks.requestsStats.mockReturnValue(new Promise(() => undefined));
+    mocks.listAppRequests.mockReturnValue(new Promise(() => undefined));
 
     renderDashboard();
 
-    await waitFor(() => {
-      expect(screen.getByText('System status: no groups enabled')).toBeInTheDocument();
-    });
+    const status = screen.getByTestId('dashboard-system-status');
+    expect(status).toHaveTextContent('Checking status...');
+    expect(screen.queryByText('No alerts')).not.toBeInTheDocument();
+    expect(screen.queryByText('Needs attention')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Classrooms' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dashboard-classroom-c1')).not.toBeInTheDocument();
   });
 
-  it('renders active groups by classroom in the banner', async () => {
+  it('shows the number of notices and the last check when everything was checked', async () => {
+    mocks.classroomsList.mockResolvedValue([noGroupClassroom()]);
+
     renderDashboard();
 
     await waitFor(() => {
-      expect(screen.getByText('Active group by classroom')).toBeInTheDocument();
-      expect(screen.getByText('Laboratorio A')).toBeInTheDocument();
-      expect(screen.getByText(/primaria/)).toBeInTheDocument();
+      expect(screen.getByTestId('dashboard-system-status')).toHaveTextContent('1 alert');
     });
+    expect(screen.queryByText('No alerts')).not.toBeInTheDocument();
+    expect(screen.getByText(/^Last check:/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 
-  it('calls onNavigateToClassroom when a classroom entry in the banner is clicked', async () => {
+  it('adds the incomplete message, what is missing and retry when notices may be missing', async () => {
+    mocks.classroomsList.mockResolvedValue([noGroupClassroom()]);
+    mocks.requestsStats.mockRejectedValue(new Error('page stats down'));
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-system-status')).toHaveTextContent('1 alert');
+    });
+    expect(screen.getByText('Some checks could not be completed')).toBeInTheDocument();
+    expect(screen.getByText('Not checked: page requests.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.getByText(/^Last check:/)).toBeInTheDocument();
+    expect(screen.queryByText('No alerts')).not.toBeInTheDocument();
+  });
+
+  it('shows no alerts with what is checked and the last check when complete', async () => {
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-system-status')).toHaveTextContent('No alerts');
+    });
+    expect(
+      screen.getByText('Checks classroom browsing, absent computers and pending requests.')
+    ).toBeInTheDocument();
+    expect(screen.getByText(/^Last check:/)).toBeInTheDocument();
+    expect(screen.queryByText('Needs attention')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
+  it('shows only the incomplete title when there are no notices and something is missing', async () => {
+    mocks.requestsStats.mockRejectedValue(new Error('page stats down'));
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-system-status')).toHaveTextContent(
+        'Some checks could not be completed'
+      );
+    });
+    expect(screen.getByText('Not checked: page requests.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.getByText(/^Last check:/)).toBeInTheDocument();
+    expect(screen.queryByText('No alerts')).not.toBeInTheDocument();
+    expect(screen.queryByText('Needs attention')).not.toBeInTheDocument();
+  });
+
+  it('lists manual free browsing classrooms under no alerts', async () => {
+    mocks.classroomsList.mockResolvedValue([
+      classroomApi({
+        id: 'c1',
+        currentGroupId: null,
+        currentGroupDisplayName: null,
+        currentGroupSource: 'none',
+        activeGroupUnrestricted: true,
+        machineCount: 0,
+      }),
+    ]);
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-system-status')).toHaveTextContent('No alerts');
+    });
+    expect(screen.getByText('1 classroom was manually set to free browsing.')).toBeInTheDocument();
+    expect(screen.getByText('Free browsing · manual')).toBeInTheDocument();
+  });
+
+  it('joins every missing item in the documented order', async () => {
+    mocks.classroomsList.mockResolvedValue([
+      classroomApi({
+        currentGroupId: 'not-in-list',
+        currentGroupDisplayName: null,
+        currentGroupSource: 'schedule',
+      }),
+    ]);
+    mocks.groupsList.mockRejectedValue(new Error('groups down'));
+    mocks.requestsStats.mockRejectedValue(new Error('pages down'));
+    mocks.listAppRequests.mockResolvedValue([{ classroomId: 'gone' }]);
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-system-status')).toHaveTextContent(
+        'Some checks could not be completed'
+      );
+    });
+    expect(
+      screen.getByText(
+        'Not checked: groups, page requests, applications from a classroom that is not listed.'
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('lists failing classrooms, unverified groups and orphan applications in order', async () => {
+    mocks.classroomsList.mockResolvedValue([
+      classroomApi({
+        currentGroupId: 'not-in-list',
+        currentGroupDisplayName: null,
+        currentGroupSource: 'schedule',
+      }),
+    ]);
+    mocks.groupsList.mockResolvedValue([]);
+    mocks.requestsStats.mockRejectedValue(new Error('pages down'));
+    mocks.listAppRequests.mockResolvedValue([{ classroomId: 'gone' }]);
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByText(/Not checked:/)).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText(
+        'Not checked: page requests, the group of 1 classroom, applications from a classroom that is not listed.'
+      )
+    ).toBeInTheDocument();
+  });
+});
+
+describe('Dashboard attention notices', () => {
+  it('shows every notice type and sends each button to its exact destination', async () => {
+    const now = Date.now();
+    mocks.classroomsList.mockResolvedValue([
+      classroomApi({
+        id: 'c1',
+        name: 'Aula 1',
+        currentGroupId: null,
+        currentGroupDisplayName: null,
+        currentGroupSource: 'none',
+        defaultGroupId: null,
+        machineCount: 1,
+      }),
+      classroomApi({
+        id: 'c2',
+        name: 'Aula 2',
+        currentGroupId: 'g-off',
+        currentGroupDisplayName: 'FP',
+        currentGroupSource: 'schedule',
+        defaultGroupId: null,
+        machineCount: 2,
+      }),
+      classroomApi({
+        id: 'c3',
+        name: 'Aula 3',
+        defaultGroupId: 'g1',
+        currentGroupId: 'g1',
+        currentGroupSource: 'default',
+        machineCount: 4,
+        onlineMachineCount: 3,
+        machines: [
+          ...Array.from({ length: 3 }, (_, index) => ({
+            id: `m${String(index)}`,
+            hostname: `PC${String(index + 1)}`,
+            lastSeen: new Date(now - HOUR).toISOString(),
+            status: 'online',
+          })),
+          {
+            id: 'm-old',
+            hostname: 'PC7--0123456789ab',
+            lastSeen: new Date(now - 10 * DAY).toISOString(),
+            status: 'offline',
+          },
+        ],
+      }),
+      classroomApi({
+        id: 'c4',
+        name: 'Aula 4',
+        machineCount: 0,
+      }),
+    ]);
+    mocks.groupsList.mockResolvedValue([
+      groupApi(),
+      groupApi({ id: 'g-off', name: 'FP', enabled: false, status: 'Inactive' }),
+    ]);
+    mocks.listAppRequests.mockResolvedValue([{ classroomId: 'c4' }]);
+    mocks.requestsStats.mockResolvedValue(stats(3));
+
     const onNavigateToClassroom = vi.fn();
+    const onNavigateToDomainRequests = vi.fn();
+    renderDashboard({ onNavigateToClassroom, onNavigateToDomainRequests });
 
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-system-status')).toHaveTextContent('5 alerts');
+    });
+
+    const region = screen.getByRole('region', { name: 'Needs attention' });
+    expect(
+      within(region).getByText('Free browsing: the classroom has no group')
+    ).toBeInTheDocument();
+    expect(
+      within(region).getByText('Free browsing: the group "FP" is disabled')
+    ).toBeInTheDocument();
+    expect(
+      within(region).getByText('1 computer has not connected for over 7 days')
+    ).toBeInTheDocument();
+    expect(within(region).getByText('PC7')).toBeInTheDocument();
+    expect(within(region).getByText('1 application pending approval')).toBeInTheDocument();
+    expect(within(region).getByText('3 pending page requests')).toBeInTheDocument();
+
+    fireEvent.click(within(region).getByRole('button', { name: 'Open classroom: Aula 1' }));
+    fireEvent.click(within(region).getByRole('button', { name: 'Open classroom: Aula 2' }));
+    fireEvent.click(within(region).getByRole('button', { name: 'View computers: Aula 3' }));
+    fireEvent.click(within(region).getByRole('button', { name: 'Review: Aula 4' }));
+    fireEvent.click(within(region).getByRole('button', { name: 'Review: page requests' }));
+
+    expect(onNavigateToClassroom).toHaveBeenNthCalledWith(1, { id: 'c1', name: 'Aula 1' });
+    expect(onNavigateToClassroom).toHaveBeenNthCalledWith(2, { id: 'c2', name: 'Aula 2' });
+    expect(onNavigateToClassroom).toHaveBeenNthCalledWith(
+      3,
+      { id: 'c3', name: 'Aula 3' },
+      'machines'
+    );
+    expect(onNavigateToClassroom).toHaveBeenNthCalledWith(4, { id: 'c4', name: 'Aula 4' }, 'apps');
+    expect(onNavigateToDomainRequests).toHaveBeenCalledTimes(1);
+    expect(onNavigateToDomainRequests).toHaveBeenCalledWith({ scope: 'all' });
+  });
+
+  it('summarises four or more absent computers with names and how many more', async () => {
+    const now = Date.now();
+    const recent = Array.from({ length: 20 }, (_, index) => ({
+      id: `recent-${String(index)}`,
+      hostname: `R${String(index)}`,
+      lastSeen: new Date(now - HOUR).toISOString(),
+      status: 'online',
+    }));
+    const old = ['PC1', 'PC2', 'PC3', 'PC4', 'PC5'].map((hostname, index) => ({
+      id: `old-${hostname}`,
+      hostname,
+      lastSeen: new Date(now - (8 + index) * DAY).toISOString(),
+      status: 'offline',
+    }));
+    mocks.classroomsList.mockResolvedValue([
+      classroomApi({ machines: [...recent, ...old], machineCount: 25, onlineMachineCount: 20 }),
+    ]);
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('5 computers have not connected for over 7 days')
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByText('PC5, PC4, PC3 and 2 more')).toBeInTheDocument();
+  });
+
+  it('omits the buttons when no navigation callbacks are provided', async () => {
+    mocks.classroomsList.mockResolvedValue([noGroupClassroom()]);
+    mocks.requestsStats.mockResolvedValue(stats(2));
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByText('Needs attention')).toBeInTheDocument();
+    });
+    expect(screen.queryAllByRole('button')).toEqual([]);
+    expect(screen.getByTestId('dashboard-classroom-c1').tagName).toBe('DIV');
+  });
+});
+
+describe('Dashboard classroom list', () => {
+  it('opens a classroom row without a tab', async () => {
+    const onNavigateToClassroom = vi.fn();
     renderDashboard({ onNavigateToClassroom });
 
-    await waitFor(() => {
-      expect(screen.getByTestId('dashboard-classroom-classroom-1')).toBeInTheDocument();
-    });
+    const row = await screen.findByTestId('dashboard-classroom-c1');
+    expect(row.tagName).toBe('BUTTON');
+    fireEvent.click(row);
 
-    fireEvent.click(screen.getByTestId('dashboard-classroom-classroom-1'));
-
-    expect(onNavigateToClassroom).toHaveBeenCalledWith({
-      id: 'classroom-1',
-      name: 'Laboratorio A',
-    });
+    expect(onNavigateToClassroom).toHaveBeenCalledTimes(1);
+    expect(onNavigateToClassroom).toHaveBeenCalledWith({ id: 'c1', name: 'Aula 1' });
   });
 
-  it('renders quick access section when onNavigateToRules is provided', async () => {
-    const onNavigateToRules = vi.fn();
+  it('shows the unchecked label for an unknown group without showing its id', async () => {
+    mocks.classroomsList.mockResolvedValue([
+      classroomApi({
+        currentGroupId: 'internal-group-xyz',
+        currentGroupDisplayName: null,
+        currentGroupSource: 'schedule',
+        machineCount: 0,
+      }),
+    ]);
+    mocks.groupsList.mockResolvedValue([]);
 
-    renderDashboard({ onNavigateToRules });
-
-    await waitFor(() => {
-      expect(screen.getByText('Quick access')).toBeInTheDocument();
-    });
-  });
-
-  it('does not render quick access section when onNavigateToRules is not provided', async () => {
     renderDashboard();
 
     await waitFor(() => {
-      expect(screen.getByText('Active groups')).toBeInTheDocument();
+      expect(screen.getByTestId('dashboard-classroom-c1')).toBeInTheDocument();
     });
-
-    expect(screen.queryByText('Quick access')).not.toBeInTheDocument();
+    expect(screen.getByText('Group not checked')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('internal-group-xyz');
+    expect(screen.getByText('Not checked: the group of 1 classroom.')).toBeInTheDocument();
   });
 
-  it('renders group cards in quick access section', async () => {
-    const onNavigateToRules = vi.fn();
+  it('shows the last connection when a classroom has zero computers online', async () => {
+    const year = new Date().getFullYear();
+    const lastSeen = new Date(year, 5, 15, 12, 0, 0);
+    const expectedDate = new Intl.DateTimeFormat('en', {
+      day: 'numeric',
+      month: 'short',
+    }).format(lastSeen);
+    mocks.classroomsList.mockResolvedValue([
+      classroomApi({
+        machineCount: 10,
+        onlineMachineCount: 0,
+        machines: [
+          {
+            id: 'm1',
+            hostname: 'PC1',
+            lastSeen: lastSeen.toISOString(),
+            status: 'offline',
+          },
+        ],
+      }),
+    ]);
 
-    renderDashboard({ onNavigateToRules });
+    renderDashboard();
 
-    await waitFor(() => {
-      expect(screen.getByTestId('group-card-group-1')).toBeInTheDocument();
-    });
-
-    // Title is the group name; the description (displayName) is the subtitle.
-    const card = screen.getByTestId('group-card-group-1');
-    expect(within(card).getByRole('heading', { level: 4 })).toHaveTextContent('primaria');
-    expect(within(card).getByText('Grupo Primaria')).toBeInTheDocument();
-    expect(
-      within(screen.getByTestId('group-card-group-2')).getByRole('heading', { level: 4 })
-    ).toHaveTextContent('secundaria');
+    const row = await screen.findByTestId('dashboard-classroom-c1');
+    expect(row).toHaveTextContent(`0 of 10 · last online: ${expectedDate}`);
+    expect(row).not.toHaveTextContent(String(year));
   });
 
-  it('shows allowed and blocked counts for each group', async () => {
-    const onNavigateToRules = vi.fn();
+  it('includes the year in the last connection when it is not the current year', async () => {
+    const year = new Date().getFullYear() - 1;
+    const lastSeen = new Date(year, 5, 15, 12, 0, 0);
+    const expectedDate = new Intl.DateTimeFormat('en', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }).format(lastSeen);
+    mocks.classroomsList.mockResolvedValue([
+      classroomApi({
+        machineCount: 10,
+        onlineMachineCount: 0,
+        machines: [
+          {
+            id: 'm1',
+            hostname: 'PC1',
+            lastSeen: lastSeen.toISOString(),
+            status: 'offline',
+          },
+        ],
+      }),
+    ]);
 
-    renderDashboard({ onNavigateToRules });
+    renderDashboard();
 
-    await waitFor(() => {
-      // Group 1: 45 allowed, 8 blocked (5+3)
-      expect(screen.getByText('45')).toBeInTheDocument();
-      expect(screen.getByText('8')).toBeInTheDocument();
-    });
-  });
-
-  it('calls onNavigateToRules when manage button is clicked', async () => {
-    const onNavigateToRules = vi.fn();
-
-    renderDashboard({ onNavigateToRules });
-
-    await waitFor(() => {
-      expect(screen.getByTestId('manage-rules-group-1')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByTestId('manage-rules-group-1'));
-
-    expect(onNavigateToRules).toHaveBeenCalledWith({
-      id: 'group-1',
-      name: 'primaria',
-    });
-  });
-
-  it('shows inactive groups with opacity styling', async () => {
-    const onNavigateToRules = vi.fn();
-
-    renderDashboard({ onNavigateToRules });
-
-    await waitFor(() => {
-      const inactiveCard = screen.getByTestId('group-card-group-3');
-      expect(inactiveCard).toHaveClass('opacity-60');
-    });
-  });
-
-  it('shows active groups without opacity styling', async () => {
-    const onNavigateToRules = vi.fn();
-
-    renderDashboard({ onNavigateToRules });
-
-    await waitFor(() => {
-      const activeCard = screen.getByTestId('group-card-group-1');
-      expect(activeCard).not.toHaveClass('opacity-60');
-    });
-  });
-
-  it('shows Active badge for enabled groups', async () => {
-    const onNavigateToRules = vi.fn();
-
-    renderDashboard({ onNavigateToRules });
-
-    await waitFor(() => {
-      const activeBadges = screen.getAllByText('Active');
-      expect(activeBadges.length).toBe(2);
-    });
-  });
-
-  it('shows Inactive badge for disabled groups', async () => {
-    const onNavigateToRules = vi.fn();
-
-    renderDashboard({ onNavigateToRules });
-
-    await waitFor(() => {
-      expect(screen.getByText('Inactive')).toBeInTheDocument();
-    });
-  });
-
-  it('limits displayed groups to 6 maximum', async () => {
-    const manyGroups = Array.from({ length: 10 }, (_, i) => ({
-      id: `group-${String(i)}`,
-      name: `group-${String(i)}`,
-      displayName: `Group ${String(i)}`,
-      enabled: true,
-      whitelistCount: 10,
-      blockedSubdomainCount: 2,
-      blockedPathCount: 1,
-      createdAt: '2024-01-15T10:00:00Z',
-      updatedAt: '2024-01-15T10:00:00Z',
-    }));
-
-    mockGroupsListQuery.mockResolvedValue(manyGroups);
-
-    const onNavigateToRules = vi.fn();
-
-    renderDashboard({ onNavigateToRules });
-
-    await waitFor(() => {
-      const grid = screen.getByTestId('quick-access-grid');
-      // Should only show 6 cards
-      expect(grid.children.length).toBe(6);
-    });
-  });
-
-  it('shows "view all" message when there are more than 6 groups', async () => {
-    const manyGroups = Array.from({ length: 10 }, (_, i) => ({
-      id: `group-${String(i)}`,
-      name: `group-${String(i)}`,
-      displayName: `Group ${String(i)}`,
-      enabled: true,
-      whitelistCount: 10,
-      blockedSubdomainCount: 2,
-      blockedPathCount: 1,
-      createdAt: '2024-01-15T10:00:00Z',
-      updatedAt: '2024-01-15T10:00:00Z',
-    }));
-
-    mockGroupsListQuery.mockResolvedValue(manyGroups);
-
-    const onNavigateToRules = vi.fn();
-
-    renderDashboard({ onNavigateToRules });
-
-    await waitFor(() => {
-      expect(screen.getByText(/Showing 6 of 10 groups/)).toBeInTheDocument();
-    });
-  });
-
-  it('does not show "view all" message when there are 6 or fewer groups', async () => {
-    const onNavigateToRules = vi.fn();
-
-    renderDashboard({ onNavigateToRules });
-
-    await waitFor(() => {
-      expect(screen.getByText('Grupo Primaria')).toBeInTheDocument();
-    });
-
-    expect(screen.queryByText(/Mostrando/)).not.toBeInTheDocument();
-  });
-
-  it('shows empty state when no groups exist', async () => {
-    mockGroupsListQuery.mockResolvedValue([]);
-
-    const onNavigateToRules = vi.fn();
-
-    renderDashboard({ onNavigateToRules });
-
-    await waitFor(() => {
-      expect(screen.getByText('No groups configured.')).toBeInTheDocument();
-    });
-  });
-
-  it('shows loading state for groups', async () => {
-    // Never resolve the promise
-    mockGroupsListQuery.mockImplementation(
-      () =>
-        new Promise<never>(() => {
-          /* intentionally empty */
-        })
+    expect(await screen.findByTestId('dashboard-classroom-c1')).toHaveTextContent(
+      `0 of 10 · last online: ${expectedDate}`
     );
-
-    const onNavigateToRules = vi.fn();
-
-    renderDashboard({ onNavigateToRules });
-
-    expect(screen.getByText('Loading groups...')).toBeInTheDocument();
-
-    // Flush other async effects (stats/classrooms) to avoid act warnings.
-    await waitFor(() => {
-      expect(screen.queryByText('Loading stats...')).not.toBeInTheDocument();
-      expect(screen.queryByText('Loading classrooms...')).not.toBeInTheDocument();
-    });
   });
 
-  it('refreshes pending requests count when the window regains focus', async () => {
-    mockRequestsStatsQuery
-      .mockResolvedValueOnce({ pending: 5 })
-      .mockResolvedValueOnce({ pending: 7 });
+  it('shows the no computers text for an empty classroom', async () => {
+    renderDashboard();
 
+    const row = await screen.findByTestId('dashboard-classroom-c1');
+    expect(row).toHaveTextContent('No computers installed');
+  });
+
+  it('distinguishes no classrooms configured from a classrooms load error', async () => {
+    mocks.classroomsList.mockResolvedValueOnce([]);
+    const first = renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByText('No classrooms configured.')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Create the first one in "Classrooms".')).toBeInTheDocument();
+    first.unmount();
+    queryClient?.clear();
+
+    mocks.classroomsList.mockRejectedValue(new Error('classrooms down'));
     renderDashboard();
 
     await waitFor(() => {
-      expect(screen.getByText('5')).toBeInTheDocument();
+      expect(screen.getByText('Classrooms could not be loaded.')).toBeInTheDocument();
     });
+    expect(screen.queryByText('No classrooms configured.')).not.toBeInTheDocument();
+    expect(screen.getByText('Not checked: classrooms.')).toBeInTheDocument();
+  });
+
+  it('does not show the loading state or drop rows while a refresh is in progress', async () => {
+    const rowData = [classroomApi()];
+    mocks.classroomsList.mockResolvedValue(rowData);
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-classroom-c1')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('dashboard-system-status')).toHaveTextContent('No alerts');
+
+    const pending = deferred<typeof rowData>();
+    mocks.classroomsList.mockImplementationOnce(() => pending.promise);
 
     fireEvent(window, new Event('focus'));
 
     await waitFor(() => {
-      expect(screen.getByText('7')).toBeInTheDocument();
+      expect(mocks.classroomsList).toHaveBeenCalledTimes(2);
+    });
+
+    expect(screen.queryByText('Checking status...')).not.toBeInTheDocument();
+    expect(screen.getByTestId('dashboard-system-status')).toHaveTextContent('No alerts');
+    expect(screen.getByTestId('dashboard-classroom-c1')).toBeInTheDocument();
+
+    act(() => {
+      pending.resolve(rowData);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-classroom-c1')).toBeInTheDocument();
     });
   });
 
-  it('shows error state when groups fail to load', async () => {
-    mockGroupsListQuery.mockRejectedValue(new Error('Network error'));
-
+  it('renders the same with or without the legacy navigation props', async () => {
     const onNavigateToRules = vi.fn();
-
-    renderDashboard({ onNavigateToRules });
-
-    await waitFor(() => {
-      expect(screen.getByText('Unable to load groups')).toBeInTheDocument();
-    });
-
-    // Flush other async effects (stats/classrooms) to avoid act warnings.
-    await waitFor(() => {
-      expect(screen.queryByText('Loading stats...')).not.toBeInTheDocument();
-      expect(screen.queryByText('Loading classrooms...')).not.toBeInTheDocument();
-    });
-  });
-
-  describe('Sort functionality', () => {
-    it('renders sort dropdown button', async () => {
-      const onNavigateToRules = vi.fn();
-
-      renderDashboard({ onNavigateToRules });
-
-      await waitFor(() => {
-        expect(screen.getByTestId('sort-dropdown-button')).toBeInTheDocument();
-      });
-    });
-
-    it('shows sort options when dropdown is clicked', async () => {
-      const onNavigateToRules = vi.fn();
-
-      renderDashboard({ onNavigateToRules });
-
-      await waitFor(() => {
-        expect(screen.getByTestId('sort-dropdown-button')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByTestId('sort-dropdown-button'));
-
-      expect(screen.getByTestId('sort-dropdown-menu')).toBeInTheDocument();
-      expect(screen.getByTestId('sort-option-name')).toBeInTheDocument();
-      expect(screen.getByTestId('sort-option-rules')).toBeInTheDocument();
-      expect(screen.getByTestId('sort-option-recent')).toBeInTheDocument();
-    });
-
-    it('sorts by name (A-Z) by default', async () => {
-      const onNavigateToRules = vi.fn();
-
-      renderDashboard({ onNavigateToRules });
-
-      await waitFor(() => {
-        expect(screen.getByText(/Nombre \(A-Z\)/)).toBeInTheDocument();
-      });
-    });
-
-    it('changes sort order when option is selected', async () => {
-      const onNavigateToRules = vi.fn();
-
-      renderDashboard({ onNavigateToRules });
-
-      await waitFor(() => {
-        expect(screen.getByTestId('sort-dropdown-button')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByTestId('sort-dropdown-button'));
-      fireEvent.click(screen.getByTestId('sort-option-rules'));
-
-      await waitFor(() => {
-        expect(screen.getByText(/Most rules/)).toBeInTheDocument();
-      });
-    });
-
-    it('sorts by rules count descending when "Most rules" is selected', async () => {
-      const onNavigateToRules = vi.fn();
-
-      renderDashboard({ onNavigateToRules });
-
-      await waitFor(() => {
-        expect(screen.getByTestId('sort-dropdown-button')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByTestId('sort-dropdown-button'));
-      fireEvent.click(screen.getByTestId('sort-option-rules'));
-
-      await waitFor(() => {
-        const grid = screen.getByTestId('quick-access-grid');
-        const firstCard = grid.children[0];
-        // Group Primaria has most rules (45+5+3=53)
-        expect(firstCard).toHaveAttribute('data-testid', 'group-card-group-1');
-      });
-    });
-  });
-
-  it('turns stat cards into navigation buttons when destinations are provided', async () => {
     const onNavigateToGroups = vi.fn();
-    const onNavigateToDomainRequests = vi.fn();
+    const normalize = (html: string) => html.replace(/\d{1,2}:\d{2}(:\d{2})?/g, 'TIME');
 
-    renderDashboard({ onNavigateToGroups, onNavigateToDomainRequests });
-
+    const first = renderDashboard({ onNavigateToRules, onNavigateToGroups });
     await waitFor(() => {
-      expect(screen.getByText('89')).toBeInTheDocument();
+      expect(screen.getByTestId('dashboard-classroom-c1')).toBeInTheDocument();
     });
+    expect(screen.queryByText('Quick access')).not.toBeInTheDocument();
+    const withLegacyProps = normalize(first.container.innerHTML);
+    first.unmount();
+    queryClient?.clear();
 
-    fireEvent.click(screen.getByRole('button', { name: /Active groups/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Allowed domains/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Blocked sites/ }));
-    expect(onNavigateToGroups).toHaveBeenCalledTimes(3);
-
-    fireEvent.click(screen.getByRole('button', { name: /Pending requests/ }));
-    expect(onNavigateToDomainRequests).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps stat cards static without a destination', async () => {
-    renderDashboard();
-
+    const second = renderDashboard();
     await waitFor(() => {
-      expect(screen.getByText('89')).toBeInTheDocument();
+      expect(screen.getByTestId('dashboard-classroom-c1')).toBeInTheDocument();
     });
-
-    expect(screen.queryByRole('button', { name: /Active groups/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Pending requests/ })).not.toBeInTheDocument();
-  });
-
-  it('shows skeletons instead of loading text while stats load', async () => {
-    mockStatsQuery.mockImplementation(
-      () =>
-        new Promise<never>(() => {
-          /* intentionally empty */
-        })
-    );
-
-    renderDashboard();
-
-    expect(screen.getAllByTestId('stat-value-skeleton')).toHaveLength(4);
-    expect(screen.queryByText('Loading...')).not.toBeInTheDocument();
-    expect(screen.queryByText('Loading statistics...')).not.toBeInTheDocument();
-
-    await waitFor(() => {
-      expect(screen.queryByText('Loading classrooms...')).not.toBeInTheDocument();
-    });
+    expect(normalize(second.container.innerHTML)).toBe(withLegacyProps);
+    expect(onNavigateToRules).not.toHaveBeenCalled();
+    expect(onNavigateToGroups).not.toHaveBeenCalled();
   });
 });

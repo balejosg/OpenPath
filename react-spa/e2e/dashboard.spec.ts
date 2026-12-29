@@ -1,115 +1,73 @@
 /**
  * Dashboard E2E Tests for OpenPath
  *
- * Tests dashboard statistics, health monitoring, and real-time updates.
+ * Covers the classroom overview header, its rows and notices, and the
+ * navigation around the dashboard.
  */
 
 import { test, expect } from '@playwright/test';
 import { DashboardPage } from './fixtures/page-objects';
-import {
-  loginAsAdmin,
-  waitForNetworkIdle,
-  waitForDashboard,
-  measurePageLoad,
-  getPerformanceMetrics,
-} from './fixtures/test-utils';
+import { mockResponsiveData } from './fixtures/responsive-data';
+import { loginAsAdmin, waitForNetworkIdle, waitForDashboard } from './fixtures/test-utils';
 
 test.describe('Dashboard Display', () => {
-  let dashboardPage: DashboardPage;
-
-  test.beforeEach(async ({ page }) => {
+  test('shows the overview header @dashboard', async ({ page }) => {
     await loginAsAdmin(page);
-    dashboardPage = new DashboardPage(page);
-    await dashboardPage.goto();
+    await new DashboardPage(page).goto();
     await waitForNetworkIdle(page);
+
+    await new DashboardPage(page).expectLoaded();
+    await expect(page.getByRole('heading', { name: /Overview|Vista general/i })).toBeVisible();
   });
 
-  test('should display all stat cards @dashboard @seeded', async ({ page }) => {
-    // Check for main statistics
-    await expect(page.getByText(/Grupos Activos|Active Groups/i)).toBeVisible();
-    await expect(page.getByText(/Dominios Permitidos|Allowed Domains/i)).toBeVisible();
-    await expect(page.getByText(/Sitios Bloqueados|Blocked Sites/i)).toBeVisible();
-    await expect(page.getByText(/Solicitudes Pendientes|Pending Requests/i)).toBeVisible();
+  test('shows one row per classroom @dashboard', async ({ page }) => {
+    await mockResponsiveData(page);
+    await loginAsAdmin(page);
+    await new DashboardPage(page).goto();
+    await waitForNetworkIdle(page);
+
+    await expect(page.locator('[data-testid^="dashboard-classroom-"]')).toHaveCount(24);
+    await expect(page.getByTestId('dashboard-classroom-rr-1')).toBeVisible();
   });
 
-  test('should display system health status @dashboard @health', async ({ page }) => {
-    // Check for system status banner
-    await expect(page.getByText(/Estado del Sistema|System Status/i)).toBeVisible();
+  test('shows the classroom column headings on desktop and hides them on mobile @dashboard @responsive', async ({
+    page,
+  }) => {
+    await mockResponsiveData(page);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await loginAsAdmin(page);
+    await new DashboardPage(page).goto();
+    await waitForNetworkIdle(page);
 
-    // Status should show \"Seguro\" or \"Healthy\" - use heading to be specific
+    const classroomHeading = page.getByText(/^(Classroom|Aula)$/);
+    const browsingHeading = page.getByText(/^(Browsing now|Navegación ahora)$/);
+    const connectedHeading = page.getByText(/^(Online|Conectados)$/);
+    await expect(classroomHeading).toBeVisible();
+    await expect(browsingHeading).toBeVisible();
+    await expect(connectedHeading).toBeVisible();
+
+    await page.setViewportSize({ width: 375, height: 667 });
+    await expect(classroomHeading).toBeHidden();
+    await expect(browsingHeading).toBeHidden();
+    await expect(connectedHeading).toBeHidden();
+  });
+
+  test('a notice opens its destination @dashboard @navigation', async ({ page }) => {
+    await mockResponsiveData(page);
+    await loginAsAdmin(page);
+    await new DashboardPage(page).goto();
+    await waitForNetworkIdle(page);
+
+    const notice = page.getByRole('button', {
+      name: /^(Review|Revisar): (page requests|solicitudes de páginas)$/,
+    });
+    await expect(notice).toBeVisible();
+    await notice.click();
+
+    await expect(page).toHaveURL(/\/domain-requests$/);
     await expect(
-      page.getByRole('heading', {
-        name: /Estado del Sistema.*Seguro|System Status.*(Secure|Healthy)/i,
-      })
+      page.getByRole('heading', { name: /Unblock requests|Solicitudes de desbloqueo/i })
     ).toBeVisible();
-  });
-
-  test('should display connected agents @dashboard @agents', async ({ page }) => {
-    // Look for agents section or count
-    const agentsSection = page.getByText(/Agentes|Agents|Equipos Conectados/i);
-
-    if (await agentsSection.isVisible()) {
-      // Click to expand if needed
-      await agentsSection.click().catch(() => {});
-
-      // Should show agent list or count
-      await expect(
-        page
-          .locator('[data-testid="agent-card"], [data-testid="agent-row"]')
-          .or(page.getByText(/conectado|online|activo/i))
-      ).toBeVisible({ timeout: 5000 });
-    }
-  });
-
-  test('should show warning when agent goes offline @dashboard @agents', async ({ page }) => {
-    // This test validates that offline agents are indicated
-    const offlineIndicator = page
-      .locator('[data-status="offline"]')
-      .or(page.getByText(/Sin conexión|Offline|Desconectado/i));
-
-    // If there are offline agents, they should be marked
-    if (await offlineIndicator.isVisible()) {
-      // Warning icon or status should be present
-      await expect(offlineIndicator).toHaveClass(/warning|error|danger/);
-    }
-    // If all agents are online, test passes
-  });
-
-  test('should display dashboard stats @dashboard', async ({ page }) => {
-    await expect(page.getByText(/Estado del Sistema|System Status/i)).toBeVisible();
-    await expect(page.getByText(/Grupos Activos|Active Groups/i)).toBeVisible();
-    await expect(page.getByText(/Solicitudes Pendientes|Pending Requests/i)).toBeVisible();
-  });
-
-  test('should show traffic chart @dashboard', async ({ page }) => {
-    // Look for chart container
-    const chartContainer = page
-      .locator('[data-testid="traffic-chart"]')
-      .or(
-        page
-          .locator('.recharts-wrapper')
-          .or(page.locator('svg').filter({ hasText: /traffic|tráfico/i }))
-      );
-
-    // Chart may not be visible if no data
-    if (await chartContainer.isVisible()) {
-      await expect(chartContainer).toBeVisible();
-    }
-  });
-
-  test('should update stats in real-time @dashboard @realtime', async ({ page }) => {
-    // Get initial pending requests count
-    const pendingBefore = await dashboardPage.getStatValue('pending');
-
-    // Wait for potential real-time update (or trigger one)
-    await page.waitForTimeout(3000);
-
-    // Stats should remain consistent or update
-    const pendingAfter = await dashboardPage.getStatValue('pending');
-
-    // Both should be valid numbers
-    expect(parseInt(pendingBefore)).toBeGreaterThanOrEqual(0);
-    expect(parseInt(pendingAfter)).toBeGreaterThanOrEqual(0);
   });
 });
 
@@ -176,7 +134,7 @@ test.describe('Dashboard Responsive Design', () => {
     await loginAsAdmin(page);
     await waitForDashboard(page);
 
-    // Stats should still be visible (may stack vertically) - use heading
+    // Overview heading stays visible
     await expect(page.getByRole('heading', { name: /Overview|Vista General/i })).toBeVisible();
   });
 
@@ -187,9 +145,8 @@ test.describe('Dashboard Responsive Design', () => {
     await loginAsAdmin(page);
     await waitForDashboard(page);
 
-    // All stats should be visible - use headings
     await expect(page.getByRole('heading', { name: /Overview|Vista General/i })).toBeVisible();
-    await expect(page.getByText(/Dominios Permitidos|Allowed Domains/i)).toBeVisible();
+    await expect(page.getByTestId('dashboard-system-status')).toBeVisible();
   });
 });
 

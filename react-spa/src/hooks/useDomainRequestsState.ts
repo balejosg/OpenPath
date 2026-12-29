@@ -15,6 +15,7 @@ interface UseDomainRequestsStateOptions {
   groups: DomainRequestGroup[];
   admin?: boolean;
   currentUserId?: string | null;
+  initialScope?: 'all';
 }
 
 export function useDomainRequestsState({
@@ -22,6 +23,7 @@ export function useDomainRequestsState({
   groups,
   admin = false,
   currentUserId = null,
+  initialScope,
 }: UseDomainRequestsStateOptions) {
   const [searchTerm, setSearchTerm] = useState('');
   const normalizedSearchTerm = useNormalizedSearch(searchTerm);
@@ -39,7 +41,7 @@ export function useDomainRequestsState({
     matchesGroup,
     groupOptions,
     countPending,
-  } = useAdminGroupScope({ groups, admin, currentUserId });
+  } = useAdminGroupScope({ groups, admin, currentUserId, initialScope });
 
   const filteredRequests = useMemo(
     () =>
