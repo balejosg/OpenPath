@@ -363,6 +363,63 @@ download.mozilla.org/firefox/releases
         }
     }
 
+    Context "Whitelist ETag cache format" {
+        BeforeEach {
+            $script:savedCommonRoot = InModuleScope Common { $script:OpenPathRoot }
+            $script:etagRoot = Join-Path $TestDrive ('etag-root-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $script:etagRoot 'data') -Force | Out-Null
+            InModuleScope Common -Parameters @{ Root = $script:etagRoot } {
+                param($Root)
+                $script:OpenPathRoot = $Root
+            }
+            $script:etagFile = Join-Path (Join-Path $script:etagRoot 'data') 'whitelist.etag'
+            Mock Write-OpenPathLog { } -ModuleName Common
+        }
+
+        AfterEach {
+            InModuleScope Common -Parameters @{ Root = $script:savedCommonRoot } {
+                param($Root)
+                $script:OpenPathRoot = $Root
+            }
+        }
+
+        It "Ignores an unversioned cached ETag and stores the new one with the format version" {
+            Set-Content -Path $script:etagFile -Value '"legacy-etag"' -Encoding ASCII
+            Mock Invoke-OpenPathHttpGetText {
+                [PSCustomObject]@{ StatusCode = 200; Content = 'example.invalid'; ETag = '"fresh-etag"' }
+            } -ModuleName Common
+
+            $result = Get-OpenPathFromUrl -Url 'http://test.example.invalid/whitelist.txt'
+
+            $result.Whitelist | Should -Contain 'example.invalid'
+            Should -Invoke Invoke-OpenPathHttpGetText -ModuleName Common -Times 1 -Exactly -ParameterFilter { [string]::IsNullOrEmpty($IfNoneMatch) }
+            (Get-Content -LiteralPath $script:etagFile -Raw).Trim() | Should -Be 'v2 "fresh-etag"'
+        }
+
+        It "Sends only the server ETag of a versioned cache entry and handles a 304" {
+            Set-Content -Path $script:etagFile -Value 'v2 "server-etag"' -Encoding ASCII
+            Mock Invoke-OpenPathHttpGetText {
+                [PSCustomObject]@{ StatusCode = 304; Content = ''; ETag = '"server-etag"' }
+            } -ModuleName Common
+
+            $result = Get-OpenPathFromUrl -Url 'http://test.example.invalid/whitelist.txt'
+
+            $result.NotModified | Should -BeTrue
+            Should -Invoke Invoke-OpenPathHttpGetText -ModuleName Common -Times 1 -Exactly -ParameterFilter { $IfNoneMatch -eq '"server-etag"' }
+        }
+
+        It "Stores the ETag with the format version when the list is disabled" {
+            Mock Invoke-OpenPathHttpGetText {
+                [PSCustomObject]@{ StatusCode = 200; Content = "#DESACTIVADO`nexample.invalid"; ETag = '"disabled-etag"' }
+            } -ModuleName Common
+
+            $result = Get-OpenPathFromUrl -Url 'http://test.example.invalid/whitelist.txt'
+
+            $result.IsDisabled | Should -BeTrue
+            (Get-Content -LiteralPath $script:etagFile -Raw).Trim() | Should -Be 'v2 "disabled-etag"'
+        }
+    }
+
     Context "Get-PrimaryDNS with mocked network" {
         It "Returns DNS from adapter when available" {
             Mock Get-DnsClientServerAddress {

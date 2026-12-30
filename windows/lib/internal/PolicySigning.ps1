@@ -432,17 +432,24 @@ function Parse-OpenPathWhitelistSectionsForSigning {
                 $isDisabled = $true
                 continue
             }
-            if ($trimmed -match '^##\s*BLOCKED-PATHS$') { $section = 'blockedPaths'; continue }
-            if ($trimmed -match '^##\s*ALLOWED-PATHS$') { $section = 'allowedPaths'; continue }
-            if ($trimmed -match '^##\s*BLOCKED-SUBDOMAINS$') { $section = 'blockedSubdomains'; continue }
-            if ($trimmed -match '^##\s*WHITELIST$') { $section = 'whitelist'; continue }
+            if ($trimmed -match '^##\s*(.+)$') {
+                $header = $Matches[1].Trim().ToUpperInvariant()
+                switch ($header) {
+                    'BLOCKED-PATHS' { $section = 'blockedPaths' }
+                    'ALLOWED-PATHS' { $section = 'allowedPaths' }
+                    'BLOCKED-SUBDOMAINS' { $section = 'blockedSubdomains' }
+                    'WHITELIST' { $section = 'whitelist' }
+                    default { $section = 'ignored' }
+                }
+                continue
+            }
             if ($trimmed.StartsWith('#')) { continue }
 
             switch ($section) {
                 'blockedPaths' { $blockedPaths.Add($trimmed) }
                 'allowedPaths' { $allowedPaths.Add($trimmed) }
                 'blockedSubdomains' { $blockedSubdomains.Add($trimmed) }
-                default { $whitelist.Add($trimmed) }
+                'whitelist' { $whitelist.Add($trimmed) }
             }
         }
     }

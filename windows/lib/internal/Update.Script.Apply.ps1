@@ -845,6 +845,7 @@ function Handle-OpenPathWhitelistApply {
         -Whitelist $Whitelist.Whitelist `
         -BlockedSubdomains $Whitelist.BlockedSubdomains `
         -BlockedPaths $Whitelist.BlockedPaths `
+        -AllowedPaths $Whitelist.AllowedPaths `
         -ImplicitDomains $implicitDomains
     # Phase 7 P2: whitelist write + mirror + queue apply are the shared writers;
     # they run in one short Acrylic writers scope so the dependency fast path can

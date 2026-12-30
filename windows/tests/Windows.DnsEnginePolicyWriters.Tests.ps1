@@ -438,7 +438,7 @@ Describe "Policy writers follow the active DNS engine" {
                 param([string]$Message, [string]$Level = 'INFO')
                 $global:writerTestLogs.Add([pscustomobject]@{ Message = $Message; Level = $Level })
             }
-            function ConvertTo-OpenPathWhitelistFileContent { param($Whitelist, $BlockedSubdomains, $BlockedPaths, $ImplicitDomains) "## WHITELIST`nnew.example" }
+            function ConvertTo-OpenPathWhitelistFileContent { param($Whitelist, $BlockedSubdomains, $BlockedPaths, $AllowedPaths, $ImplicitDomains) "## WHITELIST`nnew.example" }
             function Sync-FirefoxNativeHostMirror { param($Config, $WhitelistPath, [switch]$ClearWhitelist) }
             function Invoke-OpenPathRuntimeDependencyQueueApply { param($WhitelistPath, [switch]$PassThru) [pscustomobject]@{ Changed = $false } }
             function Get-OpenPathWhitelistSectionsFromFile { param($Path) [pscustomobject]@{ IsDisabled = $false } }

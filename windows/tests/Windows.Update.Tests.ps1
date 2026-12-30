@@ -951,7 +951,7 @@
                 function Enter-StaleWhitelistFailsafe { param($Config, $WhitelistAgeHours, $StaleFailsafeStatePath) $script:failsafeEntries++; Set-Content $StaleFailsafeStatePath '{}' }
                 function Restore-OpenPathProtectedMode { param($Config) $script:protectedModeRestores++ }
                 function Sync-FirefoxNativeHostMirror { param($Config, $WhitelistPath, [switch]$ClearWhitelist) }
-                function ConvertTo-OpenPathWhitelistFileContent { param($Whitelist, $BlockedSubdomains, $BlockedPaths) return "## WHITELIST`nexample.org" }
+                function ConvertTo-OpenPathWhitelistFileContent { param($Whitelist, $BlockedSubdomains, $BlockedPaths, $AllowedPaths) return "## WHITELIST`nexample.org" }
                 function Invoke-OpenPathRuntimeDependencyQueueApply { param($WhitelistPath, [switch]$PassThru) if ($PassThru) { return [pscustomobject]@{ Changed = $false; Processed = 0; Rejected = 0 } } return $false }
                 function Get-OpenPathDnsEngineState { [pscustomobject]@{ ActiveEngine = 'acrylic'; Phase = 'stable' } }
                 function Get-OpenPathRuntimeDependencyOverlayState { return $null }
@@ -2855,7 +2855,7 @@ try { `$s.SetLength(0); `$s.Flush() } catch { }
             # Shared stubs for the update apply path (Phase 7 P2 stamping tests).
             . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Common.Config.ps1")
             . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Update.Script.Apply.ps1")
-            function ConvertTo-OpenPathWhitelistFileContent { param($Whitelist, $BlockedSubdomains, $BlockedPaths) 'WHITELIST' }
+            function ConvertTo-OpenPathWhitelistFileContent { param($Whitelist, $BlockedSubdomains, $BlockedPaths, $AllowedPaths) 'WHITELIST' }
             function Sync-FirefoxNativeHostMirror { param($Config, $WhitelistPath, [switch]$ClearWhitelist) }
             function Invoke-OpenPathRuntimeDependencyQueueApply {
                 param($WhitelistPath, [switch]$PassThru)
@@ -8289,5 +8289,135 @@ Describe "Self-update to a build that does not know openpathd" {
         $run.Result.Success | Should -BeTrue -Because $run.Result.Message
         @($run.ReturnCalls).Count | Should -Be 0
         $run.Installed | Should -Be 'Write-Output "new"'
+    }
+}
+
+Describe "Whitelist allowed paths round trip" {
+    BeforeAll {
+        $internal = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal"
+        . (Join-Path $internal 'CapabilityStorage.ps1')
+        . (Join-Path $internal 'Common.Whitelist.Sections.ps1')
+        . (Join-Path $internal 'Common.Whitelist.ps1')
+        . (Join-Path $internal 'PolicySigning.ps1')
+        . (Join-Path $internal 'Update.Script.Apply.ps1')
+    }
+
+    BeforeEach {
+        $script:roundTripRoot = Join-Path $TestDrive ('allowed-paths-' + [guid]::NewGuid().ToString('N'))
+        $script:roundTripDataDir = Join-Path $script:roundTripRoot 'data'
+        New-Item -ItemType Directory -Path $script:roundTripDataDir -Force | Out-Null
+        $script:roundTripWhitelistPath = Join-Path $script:roundTripDataDir 'whitelist.txt'
+        $script:roundTripStalePath = Join-Path $script:roundTripDataDir 'stale-failsafe-state.json'
+
+        function Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') }
+        function Write-OpenPathAtomicTextFile {
+            param([string]$Path, [string]$Content)
+            $parent = Split-Path $Path -Parent
+            if ($parent -and -not (Test-Path -LiteralPath $parent)) {
+                New-Item -ItemType Directory -Path $parent -Force | Out-Null
+            }
+            [System.IO.File]::WriteAllText($Path, $Content)
+        }
+        function Sync-FirefoxNativeHostMirror { param($Config, $WhitelistPath, [switch]$ClearWhitelist) }
+        function Invoke-OpenPathRuntimeDependencyQueueApply { param($WhitelistPath, [switch]$PassThru) return [pscustomobject]@{ Changed = $false } }
+        function Invoke-OpenPathUpdateWritersLockScope { param([string]$Stage, [scriptblock]$Action) return (& $Action) }
+        function Get-OpenPathRuntimeDependencyOverlayState { return $null }
+        function Test-OpenPathCaptivePortalModeActive { param([switch]$SkipExpiredRestore) return $false }
+        function Get-OpenPathEndpointPolicyState { param($WhitelistSections, $PortalModeActive) return [pscustomobject]@{ IsDisabled = $false; ProtectedModeEligible = $true } }
+        function New-OpenPathEndpointStateRepairPlan { param($PolicyState, $Mode, $EnableBrowserPolicies) return [pscustomobject]@{ Actions = @() } }
+        function Invoke-OpenPathEndpointStateRepairPlan { param($Plan, $Config, $BlockedPaths) return [pscustomobject]@{ AcrylicRunning = $false; DnsFlushed = $false } }
+        function Get-OpenPathDnsEngineState { return [pscustomobject]@{ ActiveEngine = 'acrylic'; Phase = 'stable' } }
+        function Clear-StaleFailsafeState { param($StaleFailsafeStatePath) }
+        function Get-OpenPathRuntimeHealth { return [pscustomobject]@{ DnsServiceRunning = $true; DnsResolving = $true } }
+        function Send-OpenPathHealthReport { param($Status, $DnsServiceRunning, $DnsResolving, $FailCount, $Actions) }
+    }
+
+    It "Carries the allowed path from the server text to whitelist.txt and the signed policy snapshot" {
+        $serverText = @"
+## WHITELIST
+youtube.invalid
+## BLOCKED-SUBDOMAINS
+ads.youtube.invalid
+## BLOCKED-PATHS
+youtube.invalid/private*
+## ALLOWED-PATHS
+youtube.invalid/watch?v=abc
+"@
+        $parsed = Get-OpenPathWhitelistSectionsFromLines -Lines ($serverText -split "`r?`n")
+        $downloaded = [pscustomobject]@{
+            Whitelist         = @($parsed.Whitelist) + @('control.example')
+            BlockedSubdomains = @($parsed.BlockedSubdomains)
+            BlockedPaths      = @($parsed.BlockedPaths)
+            AllowedPaths      = @($parsed.AllowedPaths)
+            ImplicitDomains   = @('control.example')
+        }
+        $config = [pscustomobject]@{
+            enableBrowserPolicies             = $false
+            embeddedOnlyNavigationGuardDisabled = $false
+            captivePortalDomains                = @()
+        }
+
+        Handle-OpenPathWhitelistApply `
+            -Config $config `
+            -Whitelist $downloaded `
+            -WhitelistPath $script:roundTripWhitelistPath `
+            -StaleFailsafeStatePath $script:roundTripStalePath
+
+        $fileText = Get-Content -LiteralPath $script:roundTripWhitelistPath -Raw
+        $fileText | Should -Match '## ALLOWED-PATHS'
+        $fileText | Should -Match 'youtube\.invalid/watch\?v=abc'
+        $fileText | Should -Match '## IMPLICIT-DOMAINS'
+
+        $fileSections = Get-OpenPathWhitelistSectionsFromFile -Path $script:roundTripWhitelistPath
+        @($fileSections.AllowedPaths) | Should -Be @('youtube.invalid/watch?v=abc')
+        $fileSections.Whitelist | Should -Not -Contain 'youtube.invalid/watch?v=abc'
+        $fileSections.ExplicitWhitelist | Should -Not -Contain 'youtube.invalid/watch?v=abc'
+
+        $snapshot = New-OpenPathPolicySnapshotPayload -Config $config -WhitelistPath $script:roundTripWhitelistPath -OpenPathRoot $script:roundTripRoot
+        @($snapshot.allowedPaths) | Should -Be @('youtube.invalid/watch?v=abc')
+        @($snapshot.blockedPaths) | Should -Be @('youtube.invalid/private*')
+        @($snapshot.blockedSubdomains) | Should -Be @('ads.youtube.invalid')
+    }
+
+    It "Saves a whitelist with no allowed paths" {
+        $whitelist = [pscustomobject]@{
+            Whitelist         = @('example.invalid')
+            BlockedSubdomains = @()
+            BlockedPaths      = @()
+            AllowedPaths      = @()
+            ImplicitDomains   = @()
+        }
+
+        {
+            Handle-OpenPathWhitelistApply `
+                -Config ([pscustomobject]@{ enableBrowserPolicies = $false }) `
+                -Whitelist $whitelist `
+                -WhitelistPath $script:roundTripWhitelistPath `
+                -StaleFailsafeStatePath $script:roundTripStalePath
+        } | Should -Not -Throw
+
+        $fileSections = Get-OpenPathWhitelistSectionsFromFile -Path $script:roundTripWhitelistPath
+        @($fileSections.AllowedPaths).Count | Should -Be 0
+        @($fileSections.Whitelist) | Should -Contain 'example.invalid'
+    }
+
+    It "Saves a whitelist object without an AllowedPaths property" {
+        $whitelist = [pscustomobject]@{
+            Whitelist         = @('example.invalid')
+            BlockedSubdomains = @()
+            BlockedPaths      = @()
+        }
+
+        {
+            Handle-OpenPathWhitelistApply `
+                -Config ([pscustomobject]@{ enableBrowserPolicies = $false }) `
+                -Whitelist $whitelist `
+                -WhitelistPath $script:roundTripWhitelistPath `
+                -StaleFailsafeStatePath $script:roundTripStalePath
+        } | Should -Not -Throw
+
+        $fileSections = Get-OpenPathWhitelistSectionsFromFile -Path $script:roundTripWhitelistPath
+        @($fileSections.AllowedPaths).Count | Should -Be 0
+        @($fileSections.Whitelist) | Should -Contain 'example.invalid'
     }
 }

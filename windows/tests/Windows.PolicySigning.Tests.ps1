@@ -106,4 +106,41 @@ ads.example.edu
         @($snapshot.embeddedOnlyDomains) | Should -Not -Contain 'cdn-future.example.net'
         @($snapshot.embeddedOnlyDomains) | Should -Not -Contain 'cdn-expired.example.net'
     }
+
+    It "ignores entries under <Name> in the signing parser" -TestCases @(
+        @{ Name = 'IMPLICIT-DOMAINS'; Header = '## IMPLICIT-DOMAINS' }
+        @{ Name = 'an invented section'; Header = '## INVENTED-SECTION' }
+    ) {
+        param($Name, $Header)
+
+        $ignoredPath = Join-Path $script:TempRoot 'data\ignored-sections.txt'
+        @"
+## WHITELIST
+example.edu
+## BLOCKED-SUBDOMAINS
+ads.example.edu
+## BLOCKED-PATHS
+example.edu/games*
+## ALLOWED-PATHS
+docs.example.edu/guide*
+$Header
+ignored.example.invalid
+"@ | Set-Content -LiteralPath $ignoredPath -Encoding UTF8
+
+        $sections = Parse-OpenPathWhitelistSectionsForSigning -WhitelistPath $ignoredPath
+
+        @($sections.Whitelist) | Should -Be @('example.edu')
+        @($sections.BlockedSubdomains) | Should -Be @('ads.example.edu')
+        @($sections.BlockedPaths) | Should -Be @('example.edu/games*')
+        @($sections.AllowedPaths) | Should -Be @('docs.example.edu/guide*')
+        @($sections.Whitelist) | Should -Not -Contain 'ignored.example.invalid'
+        @($sections.BlockedSubdomains) | Should -Not -Contain 'ignored.example.invalid'
+        @($sections.BlockedPaths) | Should -Not -Contain 'ignored.example.invalid'
+        @($sections.AllowedPaths) | Should -Not -Contain 'ignored.example.invalid'
+
+        $snapshot = New-OpenPathPolicySnapshotPayload -WhitelistPath $ignoredPath -OpenPathRoot $script:TempRoot
+        @($snapshot.allowedPaths) | Should -Be @('docs.example.edu/guide*')
+        @($snapshot.blockedPaths) | Should -Be @('example.edu/games*')
+        @($snapshot.blockedSubdomains) | Should -Be @('ads.example.edu')
+    }
 }
