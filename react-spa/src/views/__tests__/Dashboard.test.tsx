@@ -269,6 +269,32 @@ describe('Dashboard header', () => {
       )
     ).toBeInTheDocument();
   });
+
+  it('checks everything again when retry is pressed', async () => {
+    mocks.requestsStats.mockRejectedValue(new Error('page stats down'));
+
+    renderDashboard();
+
+    const retryButton = await screen.findByRole('button', { name: 'Retry' });
+    expect(await screen.findByText('Some checks could not be completed')).toBeInTheDocument();
+    const callsBefore = {
+      classroomsList: mocks.classroomsList.mock.calls.length,
+      groupsList: mocks.groupsList.mock.calls.length,
+      requestsStats: mocks.requestsStats.mock.calls.length,
+      listAppRequests: mocks.listAppRequests.mock.calls.length,
+    };
+
+    mocks.requestsStats.mockResolvedValue(stats(0));
+    fireEvent.click(retryButton);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-system-status')).toHaveTextContent('No alerts');
+      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Not checked:/)).not.toBeInTheDocument();
+    });
+    expect(mocks.requestsStats.mock.calls.length).toBeGreaterThan(callsBefore.requestsStats);
+    expect(mocks.classroomsList.mock.calls.length).toBeGreaterThan(callsBefore.classroomsList);
+  });
 });
 
 describe('Dashboard attention notices', () => {
