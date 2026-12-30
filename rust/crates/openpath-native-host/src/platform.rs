@@ -595,6 +595,14 @@ fn parse_http_response(response: &[u8]) -> Option<(u16, String)> {
     Some((status, body_text.trim().to_string()))
 }
 
+fn probe_connect_timeout(remaining: Duration, addresses_left: usize) -> Duration {
+    if addresses_left <= 1 {
+        return remaining;
+    }
+    let share = remaining / addresses_left as u32;
+    share.max(Duration::from_millis(500)).min(remaining)
+}
+
 fn probe_portal_endpoint_addresses(
     endpoint: &PortalProbeEndpoint,
     addresses: &[SocketAddr],
@@ -602,13 +610,14 @@ fn probe_portal_endpoint_addresses(
 ) -> Option<(u16, String)> {
     let deadline = Instant::now() + timeout;
     let mut stream = None;
-    for address in addresses {
+    for (index, address) in addresses.iter().enumerate() {
         let now = Instant::now();
         if now >= deadline {
             return None;
         }
         let remaining = deadline.saturating_duration_since(now);
-        if let Ok(connected) = TcpStream::connect_timeout(address, remaining) {
+        let connect_timeout = probe_connect_timeout(remaining, addresses.len() - index);
+        if let Ok(connected) = TcpStream::connect_timeout(address, connect_timeout) {
             stream = Some(connected);
             break;
         }
@@ -934,6 +943,30 @@ mod tests {
         assert_eq!(
             classify_resolved_addresses(std::iter::empty()),
             DomainResolution::unresolved()
+        );
+    }
+
+    #[test]
+    fn probe_connect_timeout_shares_remaining_time_across_addresses() {
+        assert_eq!(
+            probe_connect_timeout(Duration::from_secs(2), 2),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            probe_connect_timeout(Duration::from_secs(2), 8),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            probe_connect_timeout(Duration::from_millis(300), 3),
+            Duration::from_millis(300)
+        );
+        assert_eq!(
+            probe_connect_timeout(Duration::from_secs(2), 1),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            probe_connect_timeout(Duration::from_secs(2), 0),
+            Duration::from_secs(2)
         );
     }
 

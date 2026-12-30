@@ -50,7 +50,7 @@ fn unique_dir(label: &str) -> PathBuf {
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
     let sequence = FIXTURE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let base = std::path::absolute(Path::new(env!("CARGO_TARGET_TMPDIR"))).unwrap();
     fs::create_dir_all(&base).unwrap();
     base.join(format!(
         "openpath-rust-parity-{}-{}-{}-{}",
