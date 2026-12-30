@@ -124,6 +124,14 @@ echo -e "${BLUE}[5/6]${NC} Running smoke tests..."
 
 if [ "$INSTALLER_CONTRACT_MODE" = "1" ]; then
     echo ""
+    echo -e "${BLUE}[5/6]${NC} Verifying the installed tree does not publish the native-host fixture descriptor..."
+    descriptor_matches="$(find /usr/local/lib/openpath /usr/local/bin /usr/share/openpath /etc/openpath -name 'openpath-native-host.fixture.json' -print 2>/dev/null || true)"
+    if [ -n "$descriptor_matches" ]; then
+        echo -e "${RED}✗${NC} Native-host fixture descriptor found in the installed tree:"
+        printf '%s\n' "$descriptor_matches"
+        exit 1
+    fi
+    echo ""
     echo -e "${GREEN}✓${NC} Installer contract mode completed after install + smoke tests"
     exit 0
 fi

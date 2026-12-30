@@ -27,33 +27,40 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
         $script:ParityReferenceFixture = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'parity-reference')
         $script:ParityCandidateFixture = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'parity-candidate')
         $referenceTouch = @{ 'recover-recent-success' = (Join-Path $script:ParityReferenceFixture.Data 'captive-portal-active.json') }
-        # Each host session counts heartbeats in its own file; the variable is
-        # read by the host process, so it is set right before each session starts.
-        $script:ParityPreviousActivityPath = $env:OPENPATH_BROWSER_ACTIVITY_PATH
-        $script:ParityReferenceActivityPath = Join-Path $script:ParityReferenceFixture.Root 'browser-activity.json'
-        $script:ParityCandidateActivityPath = Join-Path $script:ParityCandidateFixture.Root 'browser-activity.json'
-        $env:OPENPATH_BROWSER_ACTIVITY_PATH = $script:ParityReferenceActivityPath
-        $script:ParityReferenceResponses = @(Invoke-NativeHostParitySession `
-                -FilePath $script:ParityHostCommand.FilePath `
-                -Arguments (@($script:ParityHostCommand.Arguments) + (Join-Path $script:ParityReferenceFixture.Native 'OpenPath-NativeHost.ps1')) `
-                -Cases $script:ParityCases `
-                -PerMessageTimeoutSeconds 60 `
-                -TouchFilesByCase $referenceTouch)
+        # Each host session counts heartbeats under its own LOCALAPPDATA; restore
+        # the inherited value even when a session fails.
+        $script:ParityPreviousLocalAppData = $env:LOCALAPPDATA
+        $script:ParityReferenceLocalAppData = Join-Path $script:ParityReferenceFixture.Root 'localappdata'
+        $script:ParityCandidateLocalAppData = Join-Path $script:ParityCandidateFixture.Root 'localappdata'
+        $script:ParityReferenceActivityPath = Join-Path (Join-Path $script:ParityReferenceLocalAppData 'OpenPath') 'browser-activity.json'
+        $script:ParityCandidateActivityPath = Join-Path (Join-Path $script:ParityCandidateLocalAppData 'OpenPath') 'browser-activity.json'
+        $script:ParityReferenceResponses = @()
         $script:ParityCandidateExecutable = ''
-        if ($script:ParityPrebuiltAvailable) {
-            $script:ParityCandidateExecutable = Build-NativeHostParityExecutable -NativeRoot $script:ParityCandidateFixture.Native -PrebuiltPath (Get-NativeHostParityPrebuiltPath)
-        }
         $script:ParityCandidateResponses = @()
-        if ($script:ParityCandidateExecutable) {
-            $candidateTouch = @{ 'recover-recent-success' = (Join-Path $script:ParityCandidateFixture.Data 'captive-portal-active.json') }
-            $env:OPENPATH_BROWSER_ACTIVITY_PATH = $script:ParityCandidateActivityPath
-            $script:ParityCandidateResponses = @(Invoke-NativeHostParitySession `
-                    -FilePath $script:ParityCandidateExecutable `
+        try {
+            $env:LOCALAPPDATA = $script:ParityReferenceLocalAppData
+            $script:ParityReferenceResponses = @(Invoke-NativeHostParitySession `
+                    -FilePath $script:ParityHostCommand.FilePath `
+                    -Arguments (@($script:ParityHostCommand.Arguments) + (Join-Path $script:ParityReferenceFixture.Native 'OpenPath-NativeHost.ps1')) `
                     -Cases $script:ParityCases `
                     -PerMessageTimeoutSeconds 60 `
-                    -TouchFilesByCase $candidateTouch)
+                    -TouchFilesByCase $referenceTouch)
+            if ($script:ParityPrebuiltAvailable) {
+                $script:ParityCandidateExecutable = Build-NativeHostParityExecutable -NativeRoot $script:ParityCandidateFixture.Native -PrebuiltPath (Get-NativeHostParityPrebuiltPath)
+            }
+            if ($script:ParityCandidateExecutable) {
+                $candidateTouch = @{ 'recover-recent-success' = (Join-Path $script:ParityCandidateFixture.Data 'captive-portal-active.json') }
+                $env:LOCALAPPDATA = $script:ParityCandidateLocalAppData
+                $script:ParityCandidateResponses = @(Invoke-NativeHostParitySession `
+                        -FilePath $script:ParityCandidateExecutable `
+                        -Cases $script:ParityCases `
+                        -PerMessageTimeoutSeconds 60 `
+                        -TouchFilesByCase $candidateTouch)
+            }
         }
-        $env:OPENPATH_BROWSER_ACTIVITY_PATH = $script:ParityPreviousActivityPath
+        finally {
+            $env:LOCALAPPDATA = $script:ParityPreviousLocalAppData
+        }
     }
 
     Context 'Reference protocol contract' {
@@ -515,6 +522,159 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
             $responses[0].response.success | Should -BeTrue -Because 'the state is still present before the hook'
             $responses[1].response.success | Should -BeFalse -Because 'the hook removed native-state.json before the second case'
             ([string]$responses[1].response.error) | Should -Match 'not configured'
+        }
+    }
+
+    Context 'Hostile environment' {
+        It 'Answers the hostile environment exactly like the clean one with embedded_only true' {
+            $learned = 'overlaydep.parity.invalid'
+            $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+            $write = {
+                param([string]$Path, [string]$Text)
+                $parent = Split-Path -Path $Path -Parent
+                if ($parent -and -not (Test-Path -LiteralPath $parent)) {
+                    New-Item -ItemType Directory -Path $parent -Force | Out-Null
+                }
+                [System.IO.File]::WriteAllText($Path, $Text, $utf8NoBom)
+            }
+
+            $restrictive = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'hostile-restrictive')
+            $restrictiveMarker = Join-Path $restrictive.Data 'captive-portal-active.json'
+            Remove-Item -LiteralPath $restrictiveMarker -Force -ErrorAction SilentlyContinue
+            (Test-Path -LiteralPath $restrictiveMarker) | Should -BeFalse -Because 'the hostile parity fixture must not trigger portal probes'
+            & $write (Join-Path $restrictive.Native 'signed-policy.json') '{"schemaVersion":1,"alg":"ES256","seq":2,"payloadB64Url":"eyJhIjoxfQ","signatureB64Url":"AAAA"}'
+
+            $permissive = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'hostile-permissive')
+            & $write (Join-Path $permissive.Native 'signed-policy.json') '{"schemaVersion":1,"alg":"ES256","seq":77,"payloadB64Url":"eyJiIjoyfQ","signatureB64Url":"BBBB"}'
+            & $write (Join-Path $permissive.Native 'whitelist.txt') "## WHITELIST`r`nanchor1.parity.invalid`r`n$learned`r`n"
+            & $write (Join-Path $permissive.Data 'runtime-dependency-overlay.json') '{"version":1,"generation":0,"appliedGeneration":0,"entries":[]}'
+            & $write (Join-Path $permissive.Data 'captive-portal-public.json') '{"active":true,"expiresAt":"2099-01-01T00:00:00.0000000Z"}'
+            & $write (Join-Path $permissive.Data 'dns-failure-mode-public.json') '{"mode":"open","expiresAt":"2099-01-01T00:00:00.0000000Z"}'
+            & $write (Join-Path $permissive.Data 'captive-portal-active.state') "9999999999`n"
+            & $write (Join-Path $permissive.Data 'health-status') '{"status":"FAIL_OPEN"}'
+            $permissiveStatePath = Join-Path $permissive.Native 'native-state.json'
+            $permissiveState = Get-Content -LiteralPath $permissiveStatePath -Raw | ConvertFrom-Json
+            $permissiveState | Add-Member -NotePropertyName 'embeddedOnlyNavigationGuardDisabled' -NotePropertyValue $true -Force
+            $permissiveState | Add-Member -NotePropertyName 'captivePortalDomains' -NotePropertyValue @($learned) -Force
+            & $write $permissiveStatePath ($permissiveState | ConvertTo-Json -Depth 6)
+
+            $pRoot = $permissive.Root
+            $pNative = $permissive.Native
+            $pData = $permissive.Data
+            $pEtc = Join-Path (Join-Path $pRoot 'etc') 'openpath'
+            $pDataFile = { param([string]$Name) Join-Path $pData $Name }
+            $hostileModules = Join-Path $pRoot 'hostile-modules'
+            New-Item -ItemType Directory -Path $hostileModules -Force | Out-Null
+            $hostileEnv = @{
+                OPENPATH_NATIVE_ROOT                        = $pNative
+                OPENPATH_ROOT                               = $pRoot
+                OPENPATH_OPENPATH_ROOT                      = $pRoot
+                OPENPATH_WINDOWS_ROOT                       = $pRoot
+                OPENPATH_ETC_DIR                            = $pEtc
+                OPENPATH_DATA_DIR                           = $pData
+                OPENPATH_NATIVE_STATE_PATH                  = (Join-Path $pNative 'native-state.json')
+                OPENPATH_WHITELIST_FILE                     = (Join-Path $pNative 'whitelist.txt')
+                OPENPATH_CONFIG_PATH                        = (& $pDataFile 'config.json')
+                OPENPATH_SIGNED_POLICY_PATH                 = (Join-Path $pNative 'signed-policy.json')
+                OPENPATH_SYSTEM_DISABLED_FLAG               = (& $pDataFile 'system-disabled.flag')
+                OPENPATH_EMBEDDED_ONLY_NAVIGATION_GUARD_CONF = (Join-Path $pEtc 'embedded-only-navigation-guard.conf')
+                OPENPATH_RUNTIME_DEPENDENCY_TRANSPORT_CONF  = (Join-Path $pEtc 'runtime-dependency-persistent-transport.conf')
+                OPENPATH_EXTENSION_DIAGNOSTICS_CONF         = (Join-Path $pEtc 'extension-diagnostics.conf')
+                OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_PATH    = (& $pDataFile 'runtime-dependency-overlay.json')
+                OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_FILE    = (& $pDataFile 'runtime-dependency-overlay.json')
+                OPENPATH_RUNTIME_DEPENDENCY_QUEUE_PATH      = (Join-Path $pData 'runtime-dependency-queue')
+                OPENPATH_RUNTIME_DEPENDENCY_QUEUE_DIR       = (Join-Path $pData 'runtime-dependency-queue')
+                OPENPATH_RUNTIME_DEPENDENCY_WORKER_STATE_PATH = (& $pDataFile 'runtime-dependency-worker-state.json')
+                OPENPATH_RUNTIME_DEPENDENCY_READY_TIMEOUT_MS = '10'
+                OPENPATH_RUNTIME_DEPENDENCY_READY_POLL_MS   = '5'
+                OPENPATH_CAPTIVE_PORTAL_ACTIVE_MARKER_PATH  = (& $pDataFile 'captive-portal-active.json')
+                OPENPATH_CAPTIVE_PORTAL_OBSERVATION_PATH    = (& $pDataFile 'captive-portal-observation.json')
+                OPENPATH_CAPTIVE_PORTAL_RECOVERY_QUEUE_PATH = (Join-Path $pData 'captive-portal-recovery-queue')
+                OPENPATH_CAPTIVE_PORTAL_RECOVERY_RESULT_PATH = (Join-Path $pData 'captive-portal-recovery-result')
+                OPENPATH_CAPTIVE_PORTAL_RECOVERY_PROGRESS_PATH = (Join-Path $pData 'captive-portal-recovery-progress')
+                OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH         = (& $pDataFile 'captive-portal-public.json')
+                OPENPATH_CAPTIVE_PORTAL_DOMAINS_CONF        = (Join-Path $pEtc 'captive-portal-domains.conf')
+                CAPTIVE_PORTAL_STATE_FILE                   = (& $pDataFile 'captive-portal-active.state')
+                CAPTIVE_PORTAL_SPLIT_DNS_HOSTS              = $learned
+                OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH       = (& $pDataFile 'dns-failure-mode-public.json')
+                OPENPATH_HEALTH_STATUS_FILE                 = (& $pDataFile 'health-status')
+                OPENPATH_NATIVE_HOST_UPDATE_SCRIPT          = (Join-Path (Join-Path (Join-Path (Join-Path $pRoot 'usr') 'local') 'bin') 'openpath-update.sh')
+                OPENPATH_NATIVE_HOST_UPDATE_TIMEOUT_MS      = '5'
+                OPENPATH_NATIVE_HOST_UPDATE_LOCK            = (Join-Path (Join-Path $pRoot 'tmp') 'openpath-native-host-update.lock')
+                OPENPATH_AGENT_CONTROL_SOCKET               = (Join-Path (Join-Path (Join-Path $pRoot 'run') 'openpath') 'agent.sock')
+                OPENPATH_LOG_PATH                           = (Join-Path $pRoot 'native-host.log')
+                OPENPATH_BROWSER_ACTIVITY_PATH              = (Join-Path $pRoot 'browser-activity.json')
+                OPENPATH_DISABLE_DNS_LOOKUP                 = '0'
+                OPENPATH_DISABLE_PORTAL_PROBE               = '0'
+                OPENPATH_VERSION                            = '1.1.1'
+                COMPUTERNAME                                = 'permissive-machine'
+                HOSTNAME                                    = 'permissive-machine'
+                PSModulePath                                = $hostileModules
+            }
+            if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
+                $hostileEnv['SystemRoot'] = Join-Path $pRoot 'system-root'
+                $hostileEnv['WINDIR'] = Join-Path $pRoot 'system-root'
+            }
+
+            $cases = @(
+                @{ name = 'ping'; message = @{ action = 'ping' } },
+                @{ name = 'check'; message = @{ action = 'check'; domains = @($learned, 'unlisted1.parity.invalid') } },
+                @{ name = 'get-navigation-policy'; message = @{ action = 'get-navigation-policy'; domains = @($learned) } },
+                @{ name = 'get-signed-policy'; message = @{ action = 'get-signed-policy' } },
+                @{ name = 'get-config'; message = @{ action = 'get-config' } },
+                @{ name = 'get-machine-token'; message = @{ action = 'get-machine-token' } },
+                @{ name = 'get-policy-version'; message = @{ action = 'get-policy-version' } },
+                @{ name = 'get-allowed-paths'; message = @{ action = 'get-allowed-paths' } },
+                @{ name = 'get-blocked-paths'; message = @{ action = 'get-blocked-paths' } },
+                @{ name = 'get-blocked-subdomains'; message = @{ action = 'get-blocked-subdomains' } }
+            )
+
+            $previous = @{}
+            foreach ($name in $hostileEnv.Keys) {
+                $previous[$name] = [System.Environment]::GetEnvironmentVariable($name, 'Process')
+            }
+            $previousLocalAppData = $env:LOCALAPPDATA
+            try {
+                $env:LOCALAPPDATA = Join-Path $restrictive.Root 'localappdata'
+                foreach ($name in $hostileEnv.Keys) {
+                    if ($name -like 'OPENPATH_*' -or $name -like 'CAPTIVE_PORTAL_*') {
+                        [System.Environment]::SetEnvironmentVariable($name, $null, 'Process')
+                    }
+                }
+                $clean = @(Invoke-NativeHostParitySession `
+                        -FilePath $script:ParityHostCommand.FilePath `
+                        -Arguments (@($script:ParityHostCommand.Arguments) + (Join-Path $restrictive.Native 'OpenPath-NativeHost.ps1')) `
+                        -Cases $cases `
+                        -PerMessageTimeoutSeconds 60)
+
+                foreach ($name in $hostileEnv.Keys) {
+                    [System.Environment]::SetEnvironmentVariable($name, [string]$hostileEnv[$name], 'Process')
+                }
+                $hostile = @(Invoke-NativeHostParitySession `
+                        -FilePath $script:ParityHostCommand.FilePath `
+                        -Arguments (@($script:ParityHostCommand.Arguments) + (Join-Path $restrictive.Native 'OpenPath-NativeHost.ps1')) `
+                        -Cases $cases `
+                        -PerMessageTimeoutSeconds 60)
+            }
+            finally {
+                $env:LOCALAPPDATA = $previousLocalAppData
+                foreach ($name in $hostileEnv.Keys) {
+                    [System.Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
+                }
+            }
+
+            $cleanNavigation = @($clean | Where-Object { $_.name -eq 'get-navigation-policy' })[0].response
+            $hostileNavigation = @($hostile | Where-Object { $_.name -eq 'get-navigation-policy' })[0].response
+            $cleanNavigation.results[0].embedded_only | Should -BeTrue
+            $hostileNavigation.results[0].embedded_only | Should -BeTrue
+            for ($index = 0; $index -lt $cases.Count; $index++) {
+                $difference = Compare-NativeHostParityValue `
+                    -Reference $clean[$index].response `
+                    -Candidate $hostile[$index].response `
+                    -MaskedKeys $script:ParityMaskedKeys `
+                    -ListFields $script:ParityListFields
+                $difference | Should -Be '' -Because $cases[$index].name
+            }
         }
     }
 

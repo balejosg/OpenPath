@@ -8,6 +8,34 @@ $InformationPreference = 'SilentlyContinue'
 $VerbosePreference = 'SilentlyContinue'
 $WarningPreference = 'SilentlyContinue'
 
+# Harden this process's environment before loading any script or module. Only
+# this process is touched: every OPENPATH_/CAPTIVE_PORTAL_ switch is removed and
+# OS lookup paths are rebuilt from .NET instead of inherited values.
+$openPathEnvironmentVariables = [System.Environment]::GetEnvironmentVariables()
+foreach ($openPathEnvironmentKey in @($openPathEnvironmentVariables.Keys)) {
+    $openPathEnvironmentName = [string]$openPathEnvironmentKey
+    if ($openPathEnvironmentName.StartsWith('OPENPATH_', [System.StringComparison]::OrdinalIgnoreCase) -or
+        $openPathEnvironmentName.StartsWith('CAPTIVE_PORTAL_', [System.StringComparison]::OrdinalIgnoreCase)) {
+        [System.Environment]::SetEnvironmentVariable($openPathEnvironmentName, $null, [System.EnvironmentVariableTarget]::Process)
+    }
+}
+$openPathIsWindows = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+$openPathPsModulePath = [System.IO.Path]::Combine($PSHOME, 'Modules')
+if ($openPathIsWindows) {
+    $openPathSystem32 = [System.Environment]::SystemDirectory
+    $openPathWindowsDirectory = [System.IO.Path]::GetDirectoryName($openPathSystem32)
+    $openPathWindowsPowerShellModules = [System.IO.Path]::Combine($openPathSystem32, 'WindowsPowerShell', 'v1.0', 'Modules')
+    $openPathPsModulePath = $openPathPsModulePath + [System.IO.Path]::PathSeparator + $openPathWindowsPowerShellModules
+}
+[System.Environment]::SetEnvironmentVariable('PSModulePath', $openPathPsModulePath, [System.EnvironmentVariableTarget]::Process)
+if ($openPathIsWindows) {
+    [System.Environment]::SetEnvironmentVariable('SystemRoot', $openPathWindowsDirectory, [System.EnvironmentVariableTarget]::Process)
+    [System.Environment]::SetEnvironmentVariable('WINDIR', $openPathWindowsDirectory, [System.EnvironmentVariableTarget]::Process)
+    [System.Environment]::SetEnvironmentVariable('Path', $openPathSystem32 + [System.IO.Path]::PathSeparator + $openPathWindowsDirectory, [System.EnvironmentVariableTarget]::Process)
+    [System.Environment]::SetEnvironmentVariable('PATHEXT', '.COM;.EXE;.BAT;.CMD', [System.EnvironmentVariableTarget]::Process)
+    [System.Environment]::SetEnvironmentVariable('COMPUTERNAME', [System.Environment]::MachineName, [System.EnvironmentVariableTarget]::Process)
+}
+
 $script:NativeRoot = Split-Path -Parent $PSCommandPath
 $script:NativeHostStartStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 $script:NativeHostProcessStart = $null
@@ -149,6 +177,7 @@ function Resolve-OpenPathNativeHostSupportPath {
 }
 
 $script:OpenPathRoot = Resolve-OpenPathNativeHostRoot
+[System.Environment]::SetEnvironmentVariable('OPENPATH_WINDOWS_ROOT', $script:OpenPathRoot, [System.EnvironmentVariableTarget]::Process)
 $script:StatePath = Join-Path $script:NativeRoot 'native-state.json'
 $script:WhitelistPath = Join-Path $script:NativeRoot 'whitelist.txt'
 $script:LogPath = Resolve-OpenPathNativeHostLogPath

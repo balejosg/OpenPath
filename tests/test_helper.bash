@@ -38,6 +38,53 @@ openpath_native_host_binary() {
     printf '%s\n' "$candidate"
 }
 
+# Mount a production-shaped Linux fixture folder for the published native host.
+# The binary is copied to a temporary name in the target folder and renamed so
+# a cross-device source still works without leaving a symlink that hides the
+# fixture path from current_exe().
+native_host_mount_fixture() {
+    local root="$1"
+    mkdir -p \
+        "$root/etc/openpath" \
+        "$root/var/lib/openpath" \
+        "$root/var/lib/openpath/runtime-dependency-queue" \
+        "$root/var/lib/openpath/captive-portal-recovery-queue" \
+        "$root/var/lib/openpath/captive-portal-recovery-result" \
+        "$root/var/lib/openpath/captive-portal-recovery-progress" \
+        "$root/usr/local/bin" \
+        "$root/tmp" \
+        "$root/run/openpath" \
+        "$root/home"
+
+    local source binary tmp_copy descriptor
+    source="$(openpath_native_host_binary)"
+    binary="$root/openpath-native-host"
+    tmp_copy="$root/.openpath-native-host.tmp.$$"
+    cp "$source" "$tmp_copy"
+    chmod 0755 "$tmp_copy"
+    mv -f "$tmp_copy" "$binary"
+
+    descriptor="$root/openpath-native-host.fixture.json"
+    python3 - "$descriptor" "$root" "$root/native-host.log" "$root/browser-activity.json" <<'PYFIXTURE'
+import json
+import sys
+
+descriptor, root, log_path, activity_path = sys.argv[1:5]
+with open(descriptor, 'w', encoding='utf-8') as handle:
+    json.dump({
+        'root': root,
+        'dnsLookup': False,
+        'portalProbe': False,
+        'logPath': log_path,
+        'activityPath': activity_path,
+        'readyTimeoutMs': 300,
+        'readyPollMs': 10,
+    }, handle)
+    handle.write('\n')
+PYFIXTURE
+    printf '%s\n' "$binary"
+}
+
 # Setup antes de cada test
 setup() {
     # Crear directorio temporal único para este test

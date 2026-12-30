@@ -1,0 +1,8 @@
+disallowed-methods = [
+    { path = "std::env::var", reason = "user-controlled environment must not change native host decisions" },
+    { path = "std::env::var_os", reason = "user-controlled environment must not change native host decisions" },
+    { path = "std::env::vars", reason = "user-controlled environment must not change native host decisions" },
+    { path = "std::env::vars_os", reason = "user-controlled environment must not change native host decisions" },
+    { path = "std::env::temp_dir", reason = "temp_dir reads user-controlled TMP/TEMP/TMPDIR" },
+    { path = "std::env::current_dir", reason = "the working directory is chosen by the launching process" },
+]

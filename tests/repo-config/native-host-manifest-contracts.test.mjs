@@ -5,7 +5,8 @@
 // tests/contracts/browser-firefox-native-host.json.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { readJson, readText } from './support.mjs';
+import { basename, extname } from 'node:path';
+import { readJson, readText, walkTextFiles } from './support.mjs';
 
 const fixture = readJson('tests/contracts/browser-firefox-native-host.json');
 
@@ -72,5 +73,56 @@ describe('Firefox native-host manifest contract (shared fixture)', () => {
         `${file} must declare NATIVE_HOST_NAME = '${fixture.name}'`
       );
     }
+  });
+
+  test('the test fixture descriptor is never published or referenced by packaging', () => {
+    const descriptor = 'openpath-native-host.fixture.json';
+    const textExtensions = new Set([
+      '.sh',
+      '.ps1',
+      '.psm1',
+      '.json',
+      '.yml',
+      '.yaml',
+      '.js',
+      '.mjs',
+      '.cjs',
+      '.ts',
+      '.cmd',
+      '.bat',
+      '.py',
+    ]);
+    const buildPathPattern =
+      /(^|\/)(tests?|__tests__|build|dist|build-rust|target|prebuilt|signed|node_modules)\//u;
+    const productFiles = [
+      ...walkTextFiles('linux'),
+      ...walkTextFiles('windows'),
+      ...walkTextFiles('firefox-extension/native'),
+      ...walkTextFiles('scripts'),
+      ...walkTextFiles('runtime'),
+      ...walkTextFiles('.github/workflows'),
+      ...walkTextFiles('.github/actions'),
+    ].filter((file) => {
+      const extension = extname(file);
+      return (extension === '' || textExtensions.has(extension)) && !buildPathPattern.test(file);
+    });
+
+    assert.equal(
+      productFiles.some((file) => basename(file) === descriptor),
+      false,
+      `${descriptor} must not exist in product or packaging directories`
+    );
+    for (const file of [...new Set(productFiles)].sort()) {
+      assert.equal(
+        readText(file).includes(descriptor),
+        false,
+        `${file} must not mention the test fixture descriptor`
+      );
+    }
+    const runner = readText('tests/e2e/docker-e2e-runner.sh');
+    assert.ok(
+      runner.includes(descriptor),
+      'the Linux installer contract must reject a descriptor in the installed tree'
+    );
   });
 });

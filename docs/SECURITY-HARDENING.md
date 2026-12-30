@@ -109,8 +109,6 @@ Residual risk, still open:
   does not match it. The ordinary `check` blocks it when it is opened directly or
   by a redirect that crosses sites. A server redirect inside the same site leaves
   it open until the next policy change (measured with Firefox ESR);
-- the native host trusts the environment of the Firefox process that starts it.
-  This affects every native-host rule, not only this one;
 - the rule is suspended during a captive portal, while DNS filtering has failed
   open, and by its kill switch. Declared captive-portal domains and IP addresses
   are never covered;

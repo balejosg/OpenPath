@@ -71,9 +71,9 @@ worst-case convergence window.
 
 ### Embedded-Only Navigation Guard
 
-| Canonical name                            | Purpose                                                                                 | Default     | Linux key (and env override)                                                                                                 | Windows config.json key                                                                                                                                                                       | Notes / aliases                                                                            |
-| ----------------------------------------- | --------------------------------------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `embedded-only-navigation-guard-disabled` | Kill switch of the rule that keeps learned dependencies from opening as top-level pages | rule active | `disabled` in `/etc/openpath/embedded-only-navigation-guard.conf` (override: `OPENPATH_EMBEDDED_ONLY_NAVIGATION_GUARD_CONF`) | `embeddedOnlyNavigationGuardDisabled` (bool, `false`) - normalized in `windows/lib/internal/OpenPathConfig.Model.ps1`, copied to `native-state.json` by `Sync-OpenPathFirefoxNativeHostState` | The native host reads it on every call; the `navigation-policy` capability stays announced |
+| Canonical name                            | Purpose                                                                                 | Default     | Linux key (and env override)                                                                | Windows config.json key                                                                                                                                                                       | Notes / aliases                                                                            |
+| ----------------------------------------- | --------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `embedded-only-navigation-guard-disabled` | Kill switch of the rule that keeps learned dependencies from opening as top-level pages | rule active | `disabled` in `/etc/openpath/embedded-only-navigation-guard.conf` (no environment override) | `embeddedOnlyNavigationGuardDisabled` (bool, `false`) - normalized in `windows/lib/internal/OpenPathConfig.Model.ps1`, copied to `native-state.json` by `Sync-OpenPathFirefoxNativeHostState` | The native host reads it on every call; the `navigation-policy` capability stays announced |
 
 A change takes effect on Linux at the next native host query, and on Windows at
 the next agent update cycle (`.\OpenPath.ps1 update` runs one). Linux self-update
@@ -82,15 +82,21 @@ keeps the kill switch file and uninstall removes it.
 The native host also suspends the guard from agent state that students may read.
 Linux reads the agent files directly, plus the declared captive-portal domains
 that the agent publishes to `/etc/openpath/captive-portal-domains.conf` (mode
-0644, override: `OPENPATH_CAPTIVE_PORTAL_DOMAINS_CONF`). The operator creates the
-Linux kill switch file and must leave it readable by students (mode 0644). Windows keeps the originals restricted and
+0644). The operator creates the Linux kill switch file and must leave it
+readable by students (mode 0644). Windows keeps the originals restricted and
 publishes these projections from `windows/lib/internal/AgentPublicState.ps1`,
 reconciled on every update cycle:
 
-| Projection                          | Content                                                                       | Mirrors                           | Env override                            |
-| ----------------------------------- | ----------------------------------------------------------------------------- | --------------------------------- | --------------------------------------- |
-| `data\captive-portal-public.json`   | `{"active":true,"expiresAt":"<ISO UTC>"}` while a portal is in progress       | `data\captive-portal-active.json` | `OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH`   |
-| `data\dns-failure-mode-public.json` | `{"mode":"open","expiresAt":"<ISO UTC>"}` while DNS filtering has failed open | `data\dns-failure-mode.json`      | `OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH` |
+| Projection                          | Content                                                                       | Mirrors                           |
+| ----------------------------------- | ----------------------------------------------------------------------------- | --------------------------------- |
+| `data\captive-portal-public.json`   | `{"active":true,"expiresAt":"<ISO UTC>"}` while a portal is in progress       | `data\captive-portal-active.json` |
+| `data\dns-failure-mode-public.json` | `{"mode":"open","expiresAt":"<ISO UTC>"}` while DNS filtering has failed open | `data\dns-failure-mode.json`      |
+
+The native host no longer accepts environment-variable overrides for the guard
+inputs. It derives every path from its installation location (or from the
+test-only fixture descriptor next to the executable), and the PowerShell host
+clears `OPENPATH_*` and `CAPTIVE_PORTAL_*` from its own process before loading
+its helpers.
 
 The DNS failure mode projection lasts 10 minutes and the reconcile renews it when
 less than half is left. A program that holds the file open stops the agent from

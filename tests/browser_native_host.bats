@@ -269,21 +269,16 @@ PYEOF
         skip "permission test must run as a non-root user"
     fi
     local tmp="$TEST_TMP_DIR/runtime-queue-unlistable"
-    local native="$tmp/browser-extension/firefox/native"
-    local data="$tmp/data"
-    mkdir -p "$native" "$data/runtime-dependency-queue"
-    cat > "$native/native-state.json" <<'JSON'
-{"machineName":"queue-machine","whitelistUrl":"https://api.example.invalid/w/tok12345678/whitelist.txt","apiUrl":"https://api.example.invalid","requestApiUrl":"https://api.example.invalid","version":"9.9.9","captivePortalDomains":[],"runtimeDependencyDomains":[]}
-JSON
-    printf '## WHITELIST\nanchor.example\n' > "$native/whitelist.txt"
-    printf '{"runtimeDependencyPersistentTransportDisabled":false,"extensionDiagnosticsDisabled":false}\n' > "$data/config.json"
-    chmod 333 "$data/runtime-dependency-queue"
-
     local binary
-    binary="$(openpath_native_host_binary)"
+    binary="$(native_host_mount_fixture "$tmp")"
+    local data="$tmp/var/lib/openpath"
+    local queue="$data/runtime-dependency-queue"
+    printf '## WHITELIST\nanchor.example\n' > "$data/whitelist.txt"
+    printf '{"runtimeDependencyPersistentTransportDisabled":false,"extensionDiagnosticsDisabled":false}\n' > "$data/config.json"
+    chmod 333 "$queue"
 
-    run env OPENPATH_NATIVE_ROOT="$native" OPENPATH_LOG_PATH="$tmp/native-host.log" OPENPATH_BROWSER_ACTIVITY_PATH="$tmp/activity.json" OPENPATH_DISABLE_DNS_LOOKUP=1 OPENPATH_DISABLE_PORTAL_PROBE=1 OPENPATH_NATIVE_HOST_BIN="$binary" \
-        python3 - "$binary" "$data/runtime-dependency-queue" <<'PYFIXTURE'
+    run env HOME="$tmp/home" \
+        python3 - "$binary" "$queue" <<'PYFIXTURE'
 import json
 import os
 import struct
@@ -330,33 +325,27 @@ assert process.wait(timeout=5) == 0
 PYFIXTURE
     local status_code="$status"
     local output_text="$output"
-    chmod 700 "$data/runtime-dependency-queue"
+    chmod 700 "$queue"
     [ "$status_code" -eq 0 ] || {
         printf '%s\n' "$output_text" >&2
         return 1
     }
-    run find "$data/runtime-dependency-queue" -maxdepth 1 -name '*.json'
+    run find "$queue" -maxdepth 1 -name '*.json'
     [ "$status" -eq 0 ]
     [ -n "$output" ]
 }
 
 @test "native host reports runtime dependency readiness from the applied overlay" {
     local tmp="$TEST_TMP_DIR/runtime-ready"
-    local native="$tmp/browser-extension/firefox/native"
-    local data="$tmp/data"
-    mkdir -p "$native" "$data/runtime-dependency-queue"
-    cat > "$native/native-state.json" <<'JSON'
-{"machineName":"ready-machine","whitelistUrl":"https://api.example.invalid/w/tok12345678/whitelist.txt","apiUrl":"https://api.example.invalid","requestApiUrl":"https://api.example.invalid","version":"9.9.9","captivePortalDomains":[],"runtimeDependencyDomains":[]}
-JSON
-    printf '## WHITELIST\nwww.reddit.com\n' > "$native/whitelist.txt"
+    local binary
+    binary="$(native_host_mount_fixture "$tmp")"
+    local data="$tmp/var/lib/openpath"
+    printf '## WHITELIST\nwww.reddit.com\n' > "$data/whitelist.txt"
     printf '{"runtimeDependencyPersistentTransportDisabled":false,"extensionDiagnosticsDisabled":false}\n' > "$data/config.json"
     local overlay="$data/runtime-dependency-overlay.json"
     printf '{"version":1,"generation":1,"appliedGeneration":1,"entries":[{"anchorHost":"www.reddit.com","dependencyHost":"cdn.example","requestTypes":["script"],"generation":1,"expiresAt":"2099-01-01T00:00:00Z"}]}\n' > "$overlay"
 
-    local binary
-    binary="$(openpath_native_host_binary)"
-
-    run env OPENPATH_NATIVE_ROOT="$native" OPENPATH_LOG_PATH="$tmp/native-host.log" OPENPATH_BROWSER_ACTIVITY_PATH="$tmp/activity.json" OPENPATH_NATIVE_HOST_BIN="$binary" \
+    run env HOME="$tmp/home" \
         python3 - "$binary" <<'PYFIXTURE'
 import json
 import os
@@ -429,17 +418,15 @@ PYFIXTURE
 
 @test "native host navigation policy follows the facts the Linux agent publishes" {
     local tmp="$TEST_TMP_DIR/navigation-policy"
-    local etc="$tmp/etc" state="$tmp/state"
-    mkdir -p "$etc" "$state" "$tmp/home"
+    local binary
+    binary="$(native_host_mount_fixture "$tmp")"
+    local etc="$tmp/etc/openpath" state="$tmp/var/lib/openpath"
     local suffix="$RANDOM$RANDOM"
     local anchor="anchor-$suffix.example"
     local dependency="dep-$suffix.example"
     printf '## WHITELIST\n%s\n' "$anchor" > "$state/whitelist.txt"
     printf '{"version":1,"generation":1,"appliedGeneration":1,"entries":[{"anchorHost":"%s","dependencyHost":"%s","requestTypes":["script"],"generation":1,"expiresAt":"2099-01-01T00:00:00Z"}]}\n' \
         "$anchor" "$dependency" > "$state/runtime-dependency-overlay.json"
-
-    local binary
-    binary="$(openpath_native_host_binary)"
 
     local client="$tmp/client.py"
     cat > "$client" <<'PYFIXTURE'
@@ -464,12 +451,7 @@ else:
 PYFIXTURE
 
     ask() {
-        env -u CAPTIVE_PORTAL_SPLIT_DNS_HOSTS -u OPENPATH_CAPTIVE_PORTAL_SPLIT_DNS_HOSTS \
-            HOME="$tmp/home" OPENPATH_ETC_DIR="$etc" OPENPATH_DATA_DIR="$state" \
-            OPENPATH_LOG_PATH="$tmp/native-host.log" OPENPATH_BROWSER_ACTIVITY_PATH="$tmp/activity.json" \
-            OPENPATH_NATIVE_HOST_UPDATE_SCRIPT=/bin/true OPENPATH_AGENT_CONTROL_SOCKET="$tmp/agent.sock" \
-            OPENPATH_DISABLE_DNS_LOOKUP=1 OPENPATH_DISABLE_PORTAL_PROBE=1 \
-            python3 -I "$client" "$binary" "$1" "$dependency"
+        env HOME="$tmp/home" python3 -I "$client" "$binary" "$1" "$dependency"
     }
 
     # The writers below are the agent's own code, pointed at the temporary layout.

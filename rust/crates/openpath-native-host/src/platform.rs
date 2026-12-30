@@ -11,19 +11,17 @@ use std::time::{Duration, Instant};
 
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(windows)]
+pub fn hostname() -> String {
+    crate::windows_network::netbios_computer_name().unwrap_or_else(|| "localhost".to_string())
+}
+
+#[cfg(not(windows))]
 pub fn hostname() -> String {
     if let Ok(name) = std::fs::read_to_string("/proc/sys/kernel/hostname") {
         let trimmed = name.trim();
         if !trimmed.is_empty() {
             return trimmed.to_string();
-        }
-    }
-    for variable in ["COMPUTERNAME", "HOSTNAME"] {
-        if let Ok(value) = std::env::var(variable) {
-            let trimmed = value.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
-            }
         }
     }
     "localhost".to_string()
@@ -189,8 +187,8 @@ where
 }
 
 /// Best-effort system DNS lookup with the Linux Python host semantics.
-pub fn resolve_domain(domain: &str) -> DomainResolution {
-    if std::env::var("OPENPATH_DISABLE_DNS_LOOKUP").ok().as_deref() == Some("1") {
+pub fn resolve_domain(domain: &str, dns_lookup: bool) -> DomainResolution {
+    if !dns_lookup {
         return DomainResolution::unresolved();
     }
     let lower = domain.trim().to_ascii_lowercase();
@@ -210,8 +208,8 @@ pub fn resolve_domain(domain: &str) -> DomainResolution {
 
 /// Best-effort system DNS lookup matching the native host diagnostic field.
 /// Reserved test TLDs short-circuit to avoid slow NXDOMAIN waits in fixtures.
-pub fn resolve_domain_ip(domain: &str) -> Option<String> {
-    if std::env::var("OPENPATH_DISABLE_DNS_LOOKUP").ok().as_deref() == Some("1") {
+pub fn resolve_domain_ip(domain: &str, dns_lookup: bool) -> Option<String> {
+    if !dns_lookup {
         return None;
     }
     let lower = domain.trim().to_ascii_lowercase();
@@ -251,7 +249,10 @@ pub fn notify_daemon(paths: &HostPaths, kind: &str) -> bool {
     }
     #[cfg(unix)]
     {
-        let notifier = openpath_core::ipc_notify::UnixSocketNotifier::new(&paths.control_endpoint);
+        let Some(control_endpoint) = paths.control_endpoint.as_deref() else {
+            return false;
+        };
+        let notifier = openpath_core::ipc_notify::UnixSocketNotifier::new(control_endpoint);
         openpath_core::ipc_notify::try_notify_local_daemon(kind, &notifier)
     }
     #[cfg(not(any(windows, unix)))]
@@ -267,7 +268,7 @@ pub fn run_scheduled_task(task_name: &str) -> bool {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        let system_root = crate::windows_network::windows_directory();
         let executable = Path::new(&system_root)
             .join("System32")
             .join("schtasks.exe");
@@ -440,6 +441,11 @@ impl PipeCapture {
 pub fn run_update_script(path: &Path, timeout_ms: u64) -> std::io::Result<UpdateScriptOutcome> {
     let mut child = Command::new(path)
         .arg("--update")
+        .env_clear()
+        .env(
+            "PATH",
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -525,13 +531,6 @@ pub const PORTAL_PROBE_ENDPOINTS: [PortalProbeEndpoint; 3] = [
         expected_body: "",
     },
 ];
-
-fn portal_probe_disabled() -> bool {
-    std::env::var("OPENPATH_DISABLE_PORTAL_PROBE")
-        .ok()
-        .as_deref()
-        == Some("1")
-}
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || haystack.len() < needle.len() {
@@ -717,8 +716,8 @@ fn potential_captive_network() -> bool {
     }
 }
 
-pub fn probe_portal_state(timeout: Duration) -> PortalProbeState {
-    if portal_probe_disabled() {
+pub fn probe_portal_state(enabled: bool, timeout: Duration) -> PortalProbeState {
+    if !enabled {
         return PortalProbeState::NoNetwork;
     }
     probe_portal_state_from(&PORTAL_PROBE_ENDPOINTS, timeout, potential_captive_network)
@@ -790,7 +789,7 @@ pub fn query_scheduled_task_diagnostics(task_name: &str) -> serde_json::Value {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        let system_root = crate::windows_network::windows_directory();
         let executable = Path::new(&system_root)
             .join("System32")
             .join("schtasks.exe");
@@ -853,6 +852,7 @@ pub fn query_scheduled_task_diagnostics(task_name: &str) -> serde_json::Value {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)] // Test fixtures may use the system temporary directory.
 mod tests {
     use super::*;
 

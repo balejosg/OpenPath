@@ -1,3 +1,6 @@
+// Build scripts are allowed to read Cargo/toolchain environment variables.
+#![allow(clippy::disallowed_methods)]
+
 use std::env;
 use std::fs;
 use std::path::PathBuf;

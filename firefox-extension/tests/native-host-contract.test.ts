@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
-import { resolveNativeHostBinary } from './native-host-binary';
+import { createNativeHostFixture, resolveNativeHostBinary } from './native-host-binary';
 import { makeTempDir } from '../../tests/support/temp-dir.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -30,8 +30,9 @@ function decodeNativeMessage(output: Buffer): unknown {
 }
 
 function runNativeHostOnce(env: NodeJS.ProcessEnv, payload: unknown): unknown {
-  const result = spawnSync(resolveNativeHostBinary(), [], {
-    env: { OPENPATH_DISABLE_DNS_LOOKUP: '1', ...env },
+  const binary = env.OPENPATH_NATIVE_HOST_BIN ?? resolveNativeHostBinary();
+  const result = spawnSync(binary, [], {
+    env,
     input: encodeNativeMessage(payload),
   });
 
@@ -74,8 +75,8 @@ void describe('Firefox native host contract', () => {
 });
 
 void test('get-allowed-paths returns ALLOWED-PATHS lines and get-blocked-paths excludes them', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-allowed-paths-');
-  const whitelistPath = join(runtimeDir, 'whitelist.txt');
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-allowed-paths-'));
+  const whitelistPath = join(fixture.dataDir, 'whitelist.txt');
   writeFileSync(
     whitelistPath,
     [
@@ -90,14 +91,7 @@ void test('get-allowed-paths returns ALLOWED-PATHS lines and get-blocked-paths e
     'utf8'
   );
 
-  const env = {
-    ...process.env,
-    OPENPATH_DATA_DIR: runtimeDir,
-    OPENPATH_WHITELIST_FILE: whitelistPath,
-    XDG_DATA_HOME: runtimeDir,
-  };
-
-  const allowed = runNativeHostOnce(env, { action: 'get-allowed-paths' }) as {
+  const allowed = runNativeHostOnce(fixture.env, { action: 'get-allowed-paths' }) as {
     success?: boolean;
     action?: string;
     paths?: string[];
@@ -111,7 +105,7 @@ void test('get-allowed-paths returns ALLOWED-PATHS lines and get-blocked-paths e
   assert.equal(allowed.count, 1);
   assert.equal(typeof allowed.hash, 'string');
 
-  const blocked = runNativeHostOnce(env, { action: 'get-blocked-paths' }) as {
+  const blocked = runNativeHostOnce(fixture.env, { action: 'get-blocked-paths' }) as {
     success?: boolean;
     paths?: string[];
   };

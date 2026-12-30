@@ -5,13 +5,14 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { resolveNativeHostBinary } from './native-host-binary';
+import { createNativeHostFixture, resolveNativeHostBinary } from './native-host-binary';
 import { makeTempDir } from '../../tests/support/temp-dir.mjs';
 
 function encodeNativeMessage(payload: unknown): Buffer {
@@ -28,25 +29,16 @@ function decodeNativeMessage(output: Buffer): unknown {
   return JSON.parse(body);
 }
 
-function baseEnv(runtimeDir: string): NodeJS.ProcessEnv {
-  mkdirSync(join(runtimeDir, 'queue'), { recursive: true });
-  return {
-    ...process.env,
-    OPENPATH_DATA_DIR: runtimeDir,
-    OPENPATH_ETC_DIR: join(runtimeDir, 'etc'),
-    OPENPATH_WHITELIST_FILE: join(runtimeDir, 'whitelist.txt'),
-    OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_FILE: join(runtimeDir, 'runtime-dependency-overlay.json'),
-    OPENPATH_RUNTIME_DEPENDENCY_QUEUE_DIR: join(runtimeDir, 'queue'),
-    OPENPATH_LOG_PATH: join(runtimeDir, 'native-host.log'),
-    OPENPATH_BROWSER_ACTIVITY_PATH: join(runtimeDir, 'browser-activity.json'),
-    OPENPATH_SYSTEM_DISABLED_FLAG: join(runtimeDir, 'system-disabled.flag'),
-    OPENPATH_DISABLE_DNS_LOOKUP: '1',
-    OPENPATH_DISABLE_PORTAL_PROBE: '1',
-  };
+function baseEnv(fixture: ReturnType<typeof createNativeHostFixture>): NodeJS.ProcessEnv {
+  return fixture.env;
+}
+
+function hostBinary(env: NodeJS.ProcessEnv): string {
+  return env.OPENPATH_NATIVE_HOST_BIN ?? resolveNativeHostBinary();
 }
 
 function runNativeHostOnce(env: NodeJS.ProcessEnv, payload: unknown): unknown {
-  const result = spawnSync(resolveNativeHostBinary(), [], {
+  const result = spawnSync(hostBinary(env), [], {
     env,
     input: encodeNativeMessage(payload),
   });
@@ -56,7 +48,7 @@ function runNativeHostOnce(env: NodeJS.ProcessEnv, payload: unknown): unknown {
 
 function runNativeHostAsync(env: NodeJS.ProcessEnv, payload: unknown): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const child = spawn(resolveNativeHostBinary(), [], { env });
+    const child = spawn(hostBinary(env), [], { env });
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
@@ -95,7 +87,7 @@ interface PersistentNativeHost {
 }
 
 function startPersistentNativeHost(env: NodeJS.ProcessEnv): PersistentNativeHost {
-  const child = spawn(resolveNativeHostBinary(), [], { env });
+  const child = spawn(hostBinary(env), [], { env });
   let buffer = Buffer.alloc(0);
   const waiters: ((response: unknown) => void)[] = [];
   const stderrChunks: Buffer[] = [];
@@ -141,20 +133,20 @@ function startPersistentNativeHost(env: NodeJS.ProcessEnv): PersistentNativeHost
   };
 }
 
-function setupWhitelist(runtimeDir: string, content: string): void {
-  mkdirSync(runtimeDir, { recursive: true });
-  writeFileSync(join(runtimeDir, 'whitelist.txt'), content, 'utf8');
+function setupWhitelist(dataDir: string, content: string): void {
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(dataDir, 'whitelist.txt'), content, 'utf8');
 }
 
 void test('native host confirms local policy decisions without DNS', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-');
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-'));
   setupWhitelist(
-    runtimeDir,
+    fixture.dataDir,
     '## WHITELIST\nallowed.example\nlocalhost\n## BLOCKED-SUBDOMAINS\nblocked.allowed.example\n'
   );
-  const env = baseEnv(runtimeDir);
+  const env = baseEnv(fixture);
   writeFileSync(
-    join(runtimeDir, 'runtime-dependency-overlay.json'),
+    join(fixture.dataDir, 'runtime-dependency-overlay.json'),
     JSON.stringify({
       version: 1,
       generation: 1,
@@ -166,7 +158,7 @@ void test('native host confirms local policy decisions without DNS', () => {
     'utf8'
   );
   writeFileSync(
-    join(runtimeDir, 'config.json'),
+    join(fixture.dataDir, 'config.json'),
     JSON.stringify({ captivePortalDomains: ['portal.example'] }),
     'utf8'
   );
@@ -213,9 +205,9 @@ void test('native host confirms local policy decisions without DNS', () => {
 });
 
 void test('native host distinguishes inactive and unreadable policy snapshots', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-policy-state-');
-  setupWhitelist(runtimeDir, '#DESACTIVADO\n## WHITELIST\n');
-  const env = baseEnv(runtimeDir);
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-policy-state-'));
+  setupWhitelist(fixture.dataDir, '#DESACTIVADO\n## WHITELIST\n');
+  const env = baseEnv(fixture);
   const inactive = runNativeHostCheck(env, ['blocked.example']) as {
     results: Record<string, unknown>[];
     success?: boolean;
@@ -226,17 +218,18 @@ void test('native host distinguishes inactive and unreadable policy snapshots', 
   assert.equal(inactiveResult.policy_active, false);
   assert.equal(inactiveResult.policy_reason, 'policy-inactive');
 
-  const missing = runNativeHostCheck(
-    { ...env, OPENPATH_WHITELIST_FILE: join(runtimeDir, 'missing.txt') },
-    ['blocked.example']
-  ) as { results: Record<string, unknown>[]; success?: boolean };
+  rmSync(join(fixture.dataDir, 'whitelist.txt'), { force: true });
+  const missing = runNativeHostCheck(env, ['blocked.example']) as {
+    results: Record<string, unknown>[];
+    success?: boolean;
+  };
   assert.equal(missing.success, false);
   const missingResult = firstResult(missing.results);
   assert.equal(missingResult.policy_decision, 'unknown');
   assert.equal(missingResult.policy_reason, 'policy-unavailable');
 
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
-  writeFileSync(join(runtimeDir, 'system-disabled.flag'), '1', 'utf8');
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
+  writeFileSync(join(fixture.dataDir, 'system-disabled.flag'), '1', 'utf8');
   const flagDisabled = runNativeHostCheck(env, ['blocked.example']) as {
     results: Record<string, unknown>[];
   };
@@ -246,9 +239,12 @@ void test('native host distinguishes inactive and unreadable policy snapshots', 
 });
 
 void test('native host serves get-local-content-policy from the same snapshot', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-local-content-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\nfile:/\n## BLOCKED-PATHS\nfile://\n');
-  const env = baseEnv(runtimeDir);
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-local-content-'));
+  setupWhitelist(
+    fixture.dataDir,
+    '## WHITELIST\nallowed.example\nfile:/\n## BLOCKED-PATHS\nfile://\n'
+  );
+  const env = baseEnv(fixture);
 
   const blocked = runNativeHostOnce(env, { action: 'get-local-content-policy' }) as {
     success?: boolean;
@@ -264,7 +260,7 @@ void test('native host serves get-local-content-policy from the same snapshot', 
   assert.equal(blocked.policy_reason, 'local-content-not-allowed');
   assert.equal(blocked.policy_version, version.version);
 
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n FILE:// \n');
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n FILE:// \n');
   const allowed = runNativeHostOnce(env, { action: 'get-local-content-policy' }) as {
     success?: boolean;
     policy_decision?: string;
@@ -274,7 +270,7 @@ void test('native host serves get-local-content-policy from the same snapshot', 
   assert.equal(allowed.policy_decision, 'allowed');
   assert.equal(allowed.policy_reason, 'local-content');
 
-  setupWhitelist(runtimeDir, '#DESACTIVADO\n## WHITELIST\nallowed.example\n');
+  setupWhitelist(fixture.dataDir, '#DESACTIVADO\n## WHITELIST\nallowed.example\n');
   const disabled = runNativeHostOnce(env, { action: 'get-local-content-policy' }) as {
     policy_decision?: string;
     policy_reason?: string;
@@ -282,26 +278,27 @@ void test('native host serves get-local-content-policy from the same snapshot', 
   assert.equal(disabled.policy_decision, 'allowed');
   assert.equal(disabled.policy_reason, 'policy-inactive');
 
-  const missing = runNativeHostOnce(
-    { ...env, OPENPATH_WHITELIST_FILE: join(runtimeDir, 'missing.txt') },
-    { action: 'get-local-content-policy' }
-  ) as { success?: boolean; error?: string };
+  rmSync(join(fixture.dataDir, 'whitelist.txt'), { force: true });
+  const missing = runNativeHostOnce(env, { action: 'get-local-content-policy' }) as {
+    success?: boolean;
+    error?: string;
+  };
   assert.equal(missing.success, false);
   assert.equal(missing.error, 'policy-unavailable');
 });
 
 void test('native host applies the localhost and local-content rules to shared fixtures', () => {
   const fixturePath = new URL('../../tests/contracts/loopback-hosts.json', import.meta.url);
-  const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as {
+  const loopbackFixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as {
     host: string;
     loopback: boolean;
   }[];
-  const nativeHostFixture = fixture.filter((entry) => !entry.host.startsWith('['));
+  const nativeHostFixture = loopbackFixture.filter((entry) => !entry.host.startsWith('['));
   const domains = nativeHostFixture.map((entry) => entry.host);
-  const runtimeDir = makeTempDir('openpath-native-host-loopback-');
-  const env = baseEnv(runtimeDir);
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-loopback-'));
+  const env = baseEnv(fixture);
 
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
   const withoutRule = runNativeHostCheck(env, domains) as {
     results?: { policy_decision?: string; policy_reason?: string; in_whitelist?: boolean }[];
   };
@@ -316,7 +313,7 @@ void test('native host applies the localhost and local-content rules to shared f
     assert.equal(result.in_whitelist, false);
   }
 
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n LOCALHOST. \n');
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n LOCALHOST. \n');
   const withRule = runNativeHostCheck(env, domains) as {
     results?: { policy_decision?: string; policy_reason?: string; in_whitelist?: boolean }[];
   };
@@ -331,7 +328,7 @@ void test('native host applies the localhost and local-content rules to shared f
     assert.equal(result.in_whitelist, nativeHostFixture[index]?.loopback);
   }
 
-  setupWhitelist(runtimeDir, '#DESACTIVADO\n## WHITELIST\nallowed.example\n');
+  setupWhitelist(fixture.dataDir, '#DESACTIVADO\n## WHITELIST\nallowed.example\n');
   const disabled = runNativeHostCheck(env, ['localhost', '127.0.0.1', '0.0.0.0']) as {
     results?: { policy_decision?: string; policy_reason?: string }[];
   };
@@ -342,11 +339,10 @@ void test('native host applies the localhost and local-content rules to shared f
 });
 
 void test('native host keeps protected infrastructure ahead of loopback', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-loopback-protected-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
-  mkdirSync(join(runtimeDir, 'etc'), { recursive: true });
-  writeFileSync(join(runtimeDir, 'etc', 'api-url.conf'), 'https://127.0.0.1\n', 'utf8');
-  const response = runNativeHostCheck(baseEnv(runtimeDir), ['127.0.0.1']) as {
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-loopback-protected-'));
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
+  writeFileSync(join(fixture.etcDir, 'api-url.conf'), 'https://127.0.0.1\n', 'utf8');
+  const response = runNativeHostCheck(baseEnv(fixture), ['127.0.0.1']) as {
     results: { policy_decision?: string; policy_reason?: string }[];
   };
   const responseResult = firstResult(response.results);
@@ -355,15 +351,15 @@ void test('native host keeps protected infrastructure ahead of loopback', () => 
 });
 
 void test('native host policy revision changes when an exact runtime dependency changes', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-policy-version-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
-  const overlayPath = join(runtimeDir, 'runtime-dependency-overlay.json');
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-policy-version-'));
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
+  const overlayPath = join(fixture.dataDir, 'runtime-dependency-overlay.json');
   writeFileSync(
     overlayPath,
     JSON.stringify({ version: 1, generation: 1, appliedGeneration: 1, entries: [] }),
     'utf8'
   );
-  const env = baseEnv(runtimeDir);
+  const env = baseEnv(fixture);
   const before = runNativeHostCheck(env, ['blocked.example']) as {
     results?: { policy_version?: string }[];
   };
@@ -403,13 +399,10 @@ function readQueuedRuntimeDependency(queueDir: string): Record<string, unknown> 
 }
 
 void test('native host queues blocking and duplicate local runtime dependency requests', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-runtime-dependency-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
-  const env = {
-    ...baseEnv(runtimeDir),
-    OPENPATH_RUNTIME_DEPENDENCY_READY_TIMEOUT_MS: '40',
-    OPENPATH_RUNTIME_DEPENDENCY_READY_POLL_MS: '10',
-  };
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-runtime-dependency-'));
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
+  fixture.writeDescriptor({ readyTimeoutMs: 40, readyPollMs: 10 });
+  const env = baseEnv(fixture);
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const response = runNativeHostOnce(env, {
@@ -437,7 +430,7 @@ void test('native host queues blocking and duplicate local runtime dependency re
     assert.equal(response.runtimeDependencyState, 'pending');
   }
 
-  const queueDir = join(runtimeDir, 'queue');
+  const queueDir = fixture.queueDir;
   const queued = readQueuedRuntimeDependency(queueDir);
   assert.deepEqual(Object.keys(queued).sort(), [
     'anchorHost',
@@ -459,13 +452,13 @@ void test('native host queues blocking and duplicate local runtime dependency re
 });
 
 void test('linux native host fails when runtime dependency queue is not provisioned', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-runtime-dependency-missing-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
-  const queueDir = join(runtimeDir, 'missing-queue');
-  const env = {
-    ...baseEnv(runtimeDir),
-    OPENPATH_RUNTIME_DEPENDENCY_QUEUE_DIR: queueDir,
-  };
+  const fixture = createNativeHostFixture(
+    makeTempDir('openpath-native-host-runtime-dependency-missing-')
+  );
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
+  const queueDir = fixture.queueDir;
+  rmSync(queueDir, { recursive: true, force: true });
+  const env = baseEnv(fixture);
 
   const response = runNativeHostOnce(env, {
     action: 'allow-local-runtime-dependency',
@@ -483,10 +476,12 @@ void test('linux native host fails when runtime dependency queue is not provisio
 });
 
 void test('linux native host keeps queueing when stale overlay contains dependency', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-runtime-dependency-overlay-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
-  const queueDir = join(runtimeDir, 'queue');
-  const overlayPath = join(runtimeDir, 'runtime-dependency-overlay.json');
+  const fixture = createNativeHostFixture(
+    makeTempDir('openpath-native-host-runtime-dependency-overlay-')
+  );
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
+  const queueDir = fixture.queueDir;
+  const overlayPath = join(fixture.dataDir, 'runtime-dependency-overlay.json');
   mkdirSync(queueDir, { recursive: true });
   writeFileSync(
     overlayPath,
@@ -503,20 +498,14 @@ void test('linux native host keeps queueing when stale overlay contains dependen
     }),
     'utf8'
   );
+  fixture.writeDescriptor({ readyTimeoutMs: 40 });
 
-  const response = runNativeHostOnce(
-    {
-      ...baseEnv(runtimeDir),
-      OPENPATH_RUNTIME_DEPENDENCY_READY_TIMEOUT_MS: '40',
-      OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_FILE: overlayPath,
-    },
-    {
-      action: 'allow-local-runtime-dependency',
-      anchorHost: 'allowed.example',
-      dependencyHost: 'cdn.example',
-      requestType: 'fetch',
-    }
-  ) as {
+  const response = runNativeHostOnce(baseEnv(fixture), {
+    action: 'allow-local-runtime-dependency',
+    anchorHost: 'allowed.example',
+    dependencyHost: 'cdn.example',
+    requestType: 'fetch',
+  }) as {
     queued?: boolean;
     success?: boolean;
   };
@@ -527,12 +516,12 @@ void test('linux native host keeps queueing when stale overlay contains dependen
 });
 
 void test('native host validates runtime dependency schema before queueing', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-runtime-dependency-invalid-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
-  const env = {
-    ...baseEnv(runtimeDir),
-    OPENPATH_RUNTIME_DEPENDENCY_READY_TIMEOUT_MS: '30',
-  };
+  const fixture = createNativeHostFixture(
+    makeTempDir('openpath-native-host-runtime-dependency-invalid-')
+  );
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
+  fixture.writeDescriptor({ readyTimeoutMs: 30 });
+  const env = baseEnv(fixture);
   const cases = [
     { anchorHost: 'allowed.local', dependencyHost: 'cdn.example', requestType: 'fetch' },
     { anchorHost: 'allowed.example', dependencyHost: 'cdn.example', requestType: 'main_frame' },
@@ -556,14 +545,14 @@ void test('native host validates runtime dependency schema before queueing', () 
       /Invalid runtime dependency payload|main_frame dependencies are not supported|Sensitive fields are not accepted/
     );
   }
-  const queueDir = join(runtimeDir, 'queue');
+  const queueDir = fixture.queueDir;
   assert.equal(existsSync(queueDir) ? readdirSync(queueDir).length : 0, 0);
 });
 
 void test('native host enqueue mode answers immediately and reuses applied overlay state', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-enqueue-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
-  const env = baseEnv(runtimeDir);
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-enqueue-'));
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
+  const env = baseEnv(fixture);
 
   const pending = runNativeHostOnce(env, {
     action: 'allow-local-runtime-dependency',
@@ -588,13 +577,10 @@ void test('native host enqueue mode answers immediately and reuses applied overl
   assert.equal(pending.queued, true);
   assert.equal(pending.ready, false);
   assert.equal(pending.runtimeDependencyState, 'pending');
-  assert.equal(
-    readdirSync(join(runtimeDir, 'queue')).filter((entry) => entry.endsWith('.json')).length,
-    1
-  );
+  assert.equal(readdirSync(fixture.queueDir).filter((entry) => entry.endsWith('.json')).length, 1);
 
   writeFileSync(
-    join(runtimeDir, 'runtime-dependency-overlay.json'),
+    join(fixture.dataDir, 'runtime-dependency-overlay.json'),
     JSON.stringify({
       version: 1,
       generation: 1,
@@ -620,17 +606,14 @@ void test('native host enqueue mode answers immediately and reuses applied overl
   assert.equal(ready.queued, false);
   assert.equal(ready.runtimeDependencyState, 'ready');
   assert.equal(ready.id, 2);
-  assert.equal(
-    readdirSync(join(runtimeDir, 'queue')).filter((entry) => entry.endsWith('.json')).length,
-    1
-  );
+  assert.equal(readdirSync(fixture.queueDir).filter((entry) => entry.endsWith('.json')).length, 1);
 });
 
 void test('native host enqueue batch and blocking batch answer per-entry states and enforce limits', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-enqueue-batch-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-enqueue-batch-'));
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
   writeFileSync(
-    join(runtimeDir, 'runtime-dependency-overlay.json'),
+    join(fixture.dataDir, 'runtime-dependency-overlay.json'),
     JSON.stringify({
       version: 1,
       generation: 1,
@@ -641,10 +624,8 @@ void test('native host enqueue batch and blocking batch answer per-entry states 
     }),
     'utf8'
   );
-  const env = {
-    ...baseEnv(runtimeDir),
-    OPENPATH_RUNTIME_DEPENDENCY_READY_TIMEOUT_MS: '30',
-  };
+  fixture.writeDescriptor({ readyTimeoutMs: 30 });
+  const env = baseEnv(fixture);
   const response = runNativeHostOnce(env, {
     action: 'allow-local-runtime-dependency-batch',
     mode: 'enqueue',
@@ -699,17 +680,14 @@ void test('native host enqueue batch and blocking batch answer per-entry states 
     limited.results?.some((entry) => entry.error === 'Runtime dependency batch limit exceeded'),
     true
   );
-  assert.equal(
-    readdirSync(join(runtimeDir, 'queue')).filter((entry) => entry.endsWith('.json')).length,
-    21
-  );
+  assert.equal(readdirSync(fixture.queueDir).filter((entry) => entry.endsWith('.json')).length, 21);
 });
 
 void test('native host reports per-entry readiness and echoes ids for batch checks', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-entry-ready-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-entry-ready-'));
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
   writeFileSync(
-    join(runtimeDir, 'runtime-dependency-overlay.json'),
+    join(fixture.dataDir, 'runtime-dependency-overlay.json'),
     JSON.stringify({
       version: 1,
       generation: 2,
@@ -721,7 +699,7 @@ void test('native host reports per-entry readiness and echoes ids for batch chec
     }),
     'utf8'
   );
-  const env = baseEnv(runtimeDir);
+  const env = baseEnv(fixture);
   const applied = runNativeHostOnce(env, {
     action: 'check-local-runtime-dependency',
     anchorHost: 'allowed.example',
@@ -768,9 +746,9 @@ void test('native host reports per-entry readiness and echoes ids for batch chec
 });
 
 void test('native host returns blocked subdomains and always-populated path responses', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-');
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-'));
   setupWhitelist(
-    runtimeDir,
+    fixture.dataDir,
     [
       '## WHITELIST',
       'allowed.example',
@@ -784,7 +762,7 @@ void test('native host returns blocked subdomains and always-populated path resp
       '',
     ].join('\n')
   );
-  const env = baseEnv(runtimeDir);
+  const env = baseEnv(fixture);
 
   const subdomains = runNativeHostOnce(env, { action: 'get-blocked-subdomains' }) as {
     success?: boolean;
@@ -812,29 +790,25 @@ void test('native host returns blocked subdomains and always-populated path resp
 });
 
 void test('native host update-whitelist triggers the update script, waits for convergence, and times out', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-update-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
-  const updateScript = join(runtimeDir, 'openpath-update.sh');
-  const markerPath = join(runtimeDir, 'update-invocations.txt');
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-update-'));
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
+  const whitelistPath = join(fixture.dataDir, 'whitelist.txt');
+  const updateScript = fixture.updateScriptPath;
+  const markerPath = join(fixture.root, 'update-invocations.txt');
   writeFileSync(
     updateScript,
     [
       '#!/bin/sh',
-      'printf "triggered\\n" >> "$OPENPATH_UPDATE_MARKER"',
-      '(sleep 0.2; printf "## WHITELIST\\nallowed.example\\ncdn.redditstatic.com\\n" > "$OPENPATH_WHITELIST_FILE") &',
+      `printf "triggered\\n" >> '${markerPath}'`,
+      `(sleep 0.2; printf "## WHITELIST\\nallowed.example\\ncdn.redditstatic.com\\n" > '${whitelistPath}') &`,
       'exit 0',
       '',
     ].join('\n'),
     'utf8'
   );
   chmodSync(updateScript, 0o755);
-  const env = {
-    ...baseEnv(runtimeDir),
-    OPENPATH_NATIVE_HOST_UPDATE_SCRIPT: updateScript,
-    OPENPATH_NATIVE_HOST_UPDATE_LOCK: join(runtimeDir, 'update.lock'),
-    OPENPATH_NATIVE_HOST_UPDATE_TIMEOUT_MS: '4000',
-    OPENPATH_UPDATE_MARKER: markerPath,
-  };
+  fixture.writeDescriptor({ updateTimeoutMs: 4000 });
+  const env = baseEnv(fixture);
 
   const response = runNativeHostOnce(env, {
     action: 'update-whitelist',
@@ -850,14 +824,15 @@ void test('native host update-whitelist triggers the update script, waits for co
   assert.equal(response.action, 'update-whitelist');
   assert.equal(response.message, 'OpenPath update wrote expected domains');
   assert.deepEqual(response.domains, ['cdn.redditstatic.com']);
-  assert.match(readFileSync(join(runtimeDir, 'whitelist.txt'), 'utf8'), /cdn\.redditstatic\.com/);
+  assert.match(readFileSync(whitelistPath, 'utf8'), /cdn\.redditstatic\.com/);
   assert.match(readFileSync(markerPath, 'utf8'), /triggered/);
 
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
-  const timeout = runNativeHostOnce(
-    { ...env, OPENPATH_NATIVE_HOST_UPDATE_TIMEOUT_MS: '200' },
-    { action: 'update-whitelist', domains: ['never.example'] }
-  ) as { success?: boolean; error?: string };
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
+  fixture.writeDescriptor({ updateTimeoutMs: 200 });
+  const timeout = runNativeHostOnce(env, {
+    action: 'update-whitelist',
+    domains: ['never.example'],
+  }) as { success?: boolean; error?: string };
   assert.equal(timeout.success, false);
   assert.match(timeout.error ?? '', /did not write expected domains/i);
 
@@ -870,29 +845,25 @@ void test('native host update-whitelist triggers the update script, waits for co
 });
 
 void test('native host update-whitelist waits until localhost reaches the local whitelist', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-update-localhost-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
-  const updateScript = join(runtimeDir, 'openpath-update.sh');
-  const markerPath = join(runtimeDir, 'update-invocations.txt');
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-update-localhost-'));
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
+  const whitelistPath = join(fixture.dataDir, 'whitelist.txt');
+  const updateScript = fixture.updateScriptPath;
+  const markerPath = join(fixture.root, 'update-invocations.txt');
   writeFileSync(
     updateScript,
     [
       '#!/bin/sh',
-      'printf "triggered\\n" >> "$OPENPATH_UPDATE_MARKER"',
-      '(sleep 0.2; printf "## WHITELIST\\nallowed.example\\nlocalhost\\n" > "$OPENPATH_WHITELIST_FILE") &',
+      `printf "triggered\\n" >> '${markerPath}'`,
+      `(sleep 0.2; printf "## WHITELIST\\nallowed.example\\nlocalhost\\n" > '${whitelistPath}') &`,
       'exit 0',
       '',
     ].join('\n'),
     'utf8'
   );
   chmodSync(updateScript, 0o755);
-  const env = {
-    ...baseEnv(runtimeDir),
-    OPENPATH_NATIVE_HOST_UPDATE_SCRIPT: updateScript,
-    OPENPATH_NATIVE_HOST_UPDATE_LOCK: join(runtimeDir, 'update.lock'),
-    OPENPATH_NATIVE_HOST_UPDATE_TIMEOUT_MS: '4000',
-    OPENPATH_UPDATE_MARKER: markerPath,
-  };
+  fixture.writeDescriptor({ updateTimeoutMs: 4000 });
+  const env = baseEnv(fixture);
 
   const response = runNativeHostOnce(env, {
     action: 'update-whitelist',
@@ -908,36 +879,31 @@ void test('native host update-whitelist waits until localhost reaches the local 
   assert.equal(response.action, 'update-whitelist');
   assert.equal(response.message, 'OpenPath update wrote expected domains');
   assert.deepEqual(response.domains, ['localhost']);
-  assert.match(readFileSync(join(runtimeDir, 'whitelist.txt'), 'utf8'), /^localhost$/m);
+  assert.match(readFileSync(whitelistPath, 'utf8'), /^localhost$/m);
   assert.match(readFileSync(markerPath, 'utf8'), /triggered/);
 });
 
 void test('native host update-whitelist coalesces concurrent requests behind a single trigger', async () => {
-  const runtimeDir = makeTempDir('openpath-native-host-update-coalesce-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
-  const updateScript = join(runtimeDir, 'openpath-update.sh');
-  const markerPath = join(runtimeDir, 'update-invocations.txt');
-  const lockPath = join(runtimeDir, 'native-update.lock');
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-update-coalesce-'));
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
+  const whitelistPath = join(fixture.dataDir, 'whitelist.txt');
+  const updateScript = fixture.updateScriptPath;
+  const markerPath = join(fixture.root, 'update-invocations.txt');
   writeFileSync(
     updateScript,
     [
       '#!/bin/sh',
-      'printf "triggered\\n" >> "$OPENPATH_UPDATE_MARKER"',
-      '(sleep 1; printf "## WHITELIST\\nallowed.example\\nemoji.redditmedia.com\\n" > "$OPENPATH_WHITELIST_FILE") &',
+      `printf "triggered\\n" >> '${markerPath}'`,
+      `(sleep 1; printf "## WHITELIST\\nallowed.example\\nemoji.redditmedia.com\\n" > '${whitelistPath}') &`,
       'exit 0',
       '',
     ].join('\n'),
     'utf8'
   );
   chmodSync(updateScript, 0o755);
+  fixture.writeDescriptor({ updateTimeoutMs: 4000 });
 
-  const env = {
-    ...baseEnv(runtimeDir),
-    OPENPATH_NATIVE_HOST_UPDATE_SCRIPT: updateScript,
-    OPENPATH_NATIVE_HOST_UPDATE_LOCK: lockPath,
-    OPENPATH_NATIVE_HOST_UPDATE_TIMEOUT_MS: '4000',
-    OPENPATH_UPDATE_MARKER: markerPath,
-  };
+  const env = baseEnv(fixture);
   const [firstResponse, secondResponse] = (await Promise.all([
     runNativeHostAsync(env, {
       action: 'update-whitelist',
@@ -960,8 +926,8 @@ void test('native host update-whitelist coalesces concurrent requests behind a s
 });
 
 void test('native host announces persistent transport capabilities and honours retirement switches', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-capabilities-');
-  const env = baseEnv(runtimeDir);
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-capabilities-'));
+  const env = baseEnv(fixture);
   const ping = runNativeHostOnce(env, { action: 'ping' }) as {
     capabilities?: string[];
     protocolVersion?: number;
@@ -981,12 +947,11 @@ void test('native host announces persistent transport capabilities and honours r
     'browser-activity',
   ]);
 
-  const diagnosticsSwitch = join(runtimeDir, 'extension-diagnostics.conf');
+  const diagnosticsSwitch = join(fixture.etcDir, 'extension-diagnostics.conf');
   writeFileSync(diagnosticsSwitch, 'disabled\n', 'utf8');
-  const diagnosticsOff = runNativeHostOnce(
-    { ...env, OPENPATH_EXTENSION_DIAGNOSTICS_CONF: diagnosticsSwitch },
-    { action: 'ping' }
-  ) as { capabilities?: string[] };
+  const diagnosticsOff = runNativeHostOnce(env, { action: 'ping' }) as {
+    capabilities?: string[];
+  };
   assert.deepEqual(diagnosticsOff.capabilities, [
     'runtime-dependency-enqueue',
     'runtime-dependency-check-batch',
@@ -998,12 +963,12 @@ void test('native host announces persistent transport capabilities and honours r
     'browser-activity',
   ]);
 
-  const transportSwitch = join(runtimeDir, 'runtime-dependency-persistent-transport.conf');
+  const transportSwitch = join(fixture.etcDir, 'runtime-dependency-persistent-transport.conf');
   writeFileSync(transportSwitch, 'disabled\n', 'utf8');
-  const transportOff = runNativeHostOnce(
-    { ...env, OPENPATH_RUNTIME_DEPENDENCY_TRANSPORT_CONF: transportSwitch },
-    { action: 'ping' }
-  ) as { capabilities?: string[]; protocolVersion?: number };
+  const transportOff = runNativeHostOnce(env, { action: 'ping' }) as {
+    capabilities?: string[];
+    protocolVersion?: number;
+  };
   assert.equal(transportOff.protocolVersion, 2);
   assert.deepEqual(transportOff.capabilities, [
     'runtime-dependency-check-batch',
@@ -1015,9 +980,9 @@ void test('native host announces persistent transport capabilities and honours r
 });
 
 void test('native host returns sorted non-loopback local hosts and own hostname', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-local-hosts-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
-  const env = baseEnv(runtimeDir);
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-local-hosts-'));
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
+  const env = baseEnv(fixture);
   const response = runNativeHostOnce(env, { action: 'get-local-hosts' }) as {
     success?: boolean;
     action?: string;
@@ -1043,12 +1008,12 @@ void test('native host returns sorted non-loopback local hosts and own hostname'
 });
 
 void test('native host marks only exactly learned domains as embedded-only', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-navigation-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
-  const env = baseEnv(runtimeDir);
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-navigation-'));
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
+  const env = baseEnv(fixture);
   const learned = 'dep-k4t9.example';
   writeFileSync(
-    join(runtimeDir, 'runtime-dependency-overlay.json'),
+    join(fixture.dataDir, 'runtime-dependency-overlay.json'),
     JSON.stringify({
       version: 1,
       generation: 1,
@@ -1083,15 +1048,14 @@ void test('native host marks only exactly learned domains as embedded-only', () 
   );
   assert.match(firstResult(active).policy_version, /^[0-9a-f]{64}$/);
 
-  mkdirSync(join(runtimeDir, 'etc'), { recursive: true });
-  writeFileSync(join(runtimeDir, 'etc', 'embedded-only-navigation-guard.conf'), 'disabled\n');
+  writeFileSync(join(fixture.etcDir, 'embedded-only-navigation-guard.conf'), 'disabled\n');
   const suspended = read();
   assert.equal(firstResult(suspended).embedded_only, false);
   assert.notEqual(firstResult(suspended).policy_version, firstResult(active).policy_version);
 });
 
 void test('native host writes sanitized extension diagnostics and caps the batch', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-diag-log-');
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-diag-log-'));
   const events = [];
   for (let index = 0; index < 60; index += 1) {
     events.push({
@@ -1104,7 +1068,7 @@ void test('native host writes sanitized extension diagnostics and caps the batch
       unexpected: 'must-be-dropped',
     });
   }
-  const env = baseEnv(runtimeDir);
+  const env = baseEnv(fixture);
   const response = runNativeHostOnce(env, {
     id: 42,
     action: 'report-extension-diagnostics',
@@ -1120,7 +1084,7 @@ void test('native host writes sanitized extension diagnostics and caps the batch
   assert.equal(response.dropped, 10);
   assert.equal(response.id, 42);
 
-  const logContent = readFileSync(join(runtimeDir, 'native-host.log'), 'utf8');
+  const logContent = readFileSync(fixture.logPath, 'utf8');
   const lines = logContent
     .split('\n')
     .filter((line) => line.includes('stage=extension-diagnostic '));
@@ -1136,8 +1100,8 @@ void test('native host writes sanitized extension diagnostics and caps the batch
 });
 
 void test('native host records only activityCount and lastActivityAt', () => {
-  const runtimeDir = makeTempDir('openpath-native-host-activity-');
-  const env = baseEnv(runtimeDir);
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-activity-'));
+  const env = baseEnv(fixture);
   const first = runNativeHostOnce(env, { action: 'record-browser-activity' }) as {
     activityCount?: number;
     lastActivityAt?: string;
@@ -1149,22 +1113,20 @@ void test('native host records only activityCount and lastActivityAt', () => {
   assert.equal(first.activityCount, 1);
   assert.equal(second.activityCount, 2);
   assert.equal(second.url, undefined);
-  const stored = JSON.parse(
-    readFileSync(join(runtimeDir, 'browser-activity.json'), 'utf8')
-  ) as Record<string, unknown>;
+  const stored = JSON.parse(readFileSync(fixture.activityPath, 'utf8')) as Record<string, unknown>;
   assert.deepEqual(Object.keys(stored).sort(), ['activityCount', 'lastActivityAt']);
   assert.doesNotMatch(JSON.stringify(stored), /example\.invalid/);
 });
 
 void test('persistent native host picks up whitelist changes and logs readiness transitions', async () => {
-  const runtimeDir = makeTempDir('openpath-native-host-persistent-');
-  setupWhitelist(runtimeDir, '## WHITELIST\nallowed.example\n');
+  const fixture = createNativeHostFixture(makeTempDir('openpath-native-host-persistent-'));
+  setupWhitelist(fixture.dataDir, '## WHITELIST\nallowed.example\n');
   writeFileSync(
-    join(runtimeDir, 'runtime-dependency-overlay.json'),
+    join(fixture.dataDir, 'runtime-dependency-overlay.json'),
     JSON.stringify({ version: 1, generation: 1, appliedGeneration: 1, entries: [] }),
     'utf8'
   );
-  const env = baseEnv(runtimeDir);
+  const env = baseEnv(fixture);
   const host = startPersistentNativeHost(env);
   try {
     const before = (await host.send({
@@ -1174,7 +1136,7 @@ void test('persistent native host picks up whitelist changes and logs readiness 
     assert.equal(before.results?.[0]?.in_whitelist, false);
 
     writeFileSync(
-      join(runtimeDir, 'whitelist.txt'),
+      join(fixture.dataDir, 'whitelist.txt'),
       '## WHITELIST\nallowed.example\nfreshness.example\n',
       'utf8'
     );
@@ -1194,7 +1156,7 @@ void test('persistent native host picks up whitelist changes and logs readiness 
       assert.equal(poll.ready, false);
     }
     writeFileSync(
-      join(runtimeDir, 'runtime-dependency-overlay.json'),
+      join(fixture.dataDir, 'runtime-dependency-overlay.json'),
       JSON.stringify({
         version: 1,
         generation: 1,
@@ -1213,7 +1175,7 @@ void test('persistent native host picks up whitelist changes and logs readiness 
     await host.close();
   }
 
-  const logContent = readFileSync(join(runtimeDir, 'native-host.log'), 'utf8');
+  const logContent = readFileSync(fixture.logPath, 'utf8');
   assert.match(logContent, /runtime-dependency-ready-transition/);
   assert.doesNotMatch(logContent, /Received:/);
 });

@@ -15,7 +15,8 @@ use windows_sys::Win32::Networking::WinSock::{
     AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6,
 };
 use windows_sys::Win32::System::SystemInformation::{
-    ComputerNameDnsFullyQualified, ComputerNameDnsHostname, ComputerNameNetBIOS, GetComputerNameExW,
+    ComputerNameDnsFullyQualified, ComputerNameDnsHostname, ComputerNameNetBIOS,
+    GetComputerNameExW, GetSystemWindowsDirectoryW,
 };
 
 /// True when a non-loopback adapter is up and has a real gateway. Any API error
@@ -151,8 +152,38 @@ unsafe fn collect_unicast_ips(mut adapter: *const IP_ADAPTER_ADDRESSES_LH) -> Ve
     ips
 }
 
-/// Returns the local machine DNS hostname, FQDN, and NetBIOS name.
 #[allow(unsafe_code)]
+fn read_computer_name(format: i32) -> Option<String> {
+    let mut size: u32 = 260;
+    for _ in 0..3 {
+        let mut buffer = vec![0u16; size as usize];
+        // SAFETY: `buffer` holds `size` writable UTF-16 code units and
+        // `size` is valid for reads and writes.
+        let ok = unsafe { GetComputerNameExW(format, buffer.as_mut_ptr(), &mut size) };
+        if ok != 0 {
+            let text = String::from_utf16_lossy(&buffer[..(size as usize).min(buffer.len())]);
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+            return None;
+        }
+        // SAFETY: retrieves thread-local last error set by `GetComputerNameExW`.
+        if unsafe { windows_sys::Win32::Foundation::GetLastError() } == ERROR_MORE_DATA {
+            size = size.saturating_add(1);
+            continue;
+        }
+        break;
+    }
+    None
+}
+
+/// Returns the NetBIOS computer name, matching the historical `COMPUTERNAME` value.
+pub fn netbios_computer_name() -> Option<String> {
+    read_computer_name(ComputerNameNetBIOS)
+}
+
+/// Returns the local machine DNS hostname, FQDN, and NetBIOS name.
 pub fn local_computer_names() -> Vec<String> {
     let mut names = Vec::new();
     for format in [
@@ -160,27 +191,27 @@ pub fn local_computer_names() -> Vec<String> {
         ComputerNameDnsFullyQualified,
         ComputerNameNetBIOS,
     ] {
-        let mut size: u32 = 260;
-        for _ in 0..3 {
-            let mut buffer = vec![0u16; size as usize];
-            // SAFETY: `buffer` holds `size` writable UTF-16 code units and
-            // `size` is valid for reads and writes.
-            let ok = unsafe { GetComputerNameExW(format, buffer.as_mut_ptr(), &mut size) };
-            if ok != 0 {
-                let text = String::from_utf16_lossy(&buffer[..(size as usize).min(buffer.len())]);
-                let trimmed = text.trim();
-                if !trimmed.is_empty() {
-                    names.push(trimmed.to_string());
-                }
-                break;
-            }
-            // SAFETY: retrieves thread-local last error set by `GetComputerNameExW`.
-            if unsafe { windows_sys::Win32::Foundation::GetLastError() } == ERROR_MORE_DATA {
-                size = size.saturating_add(1);
-                continue;
-            }
-            break;
+        if let Some(name) = read_computer_name(format) {
+            names.push(name);
         }
     }
     names
+}
+
+/// Returns the system Windows directory reported by the system API
+/// (`GetSystemWindowsDirectoryW`, not the per-user Terminal Server folder).
+#[allow(unsafe_code)]
+pub fn windows_directory() -> String {
+    let mut buffer = vec![0u16; 260];
+    // SAFETY: `buffer` is writable for `buffer.len()` UTF-16 code units.
+    let length = unsafe { GetSystemWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+    if length == 0 || length as usize >= buffer.len() {
+        return r"C:\Windows".to_string();
+    }
+    let text = String::from_utf16_lossy(&buffer[..length as usize]);
+    if text.trim().is_empty() {
+        r"C:\Windows".to_string()
+    } else {
+        text
+    }
 }

@@ -82,13 +82,68 @@ login) and lets the host answer many messages from one process.
 - **Retirement switch (no new XPI required):** setting
   `runtimeDependencyPersistentTransportDisabled: true` in the Windows agent
   config (`data\config.json`) or writing `disabled` in
-  `/etc/openpath/runtime-dependency-persistent-transport.conf` (override:
-  `OPENPATH_RUNTIME_DEPENDENCY_TRANSPORT_CONF`) makes the host stop announcing
-  `runtime-dependency-enqueue` and `runtime-dependency-auto-reload`; the
-  extension then behaves like the legacy one-shot client. Default: announced.
+  `/etc/openpath/runtime-dependency-persistent-transport.conf` makes the host
+  stop announcing `runtime-dependency-enqueue` and
+  `runtime-dependency-auto-reload`; the extension then behaves like the legacy
+  one-shot client. Default: announced. The native host reads these files from
+  its derived installation paths; environment variables do not change them.
 - Poll-style actions (`check` batch, policy/subdomain/path reads) are logged as
   aggregates (once per minute or per 500 messages) plus state transitions, not
   one line per message.
+
+### Host paths, environment and test descriptor
+
+The Rust host decides its files from its own executable directory, not from the
+environment:
+
+- **Windows layout** (`cfg!(windows)`, or `native-state.json` / `whitelist.txt`
+  beside the executable): the executable lives in
+  `<root>\browser-extension\firefox\native`; the host root is `<root>` and
+  durable files live under `<root>\data`.
+- **Linux layout**: the fixed system paths are `/etc/openpath`,
+  `/var/lib/openpath`, `/run/openpath/agent.sock`,
+  `/usr/local/bin/openpath-update.sh` and
+  `/tmp/openpath-native-host-update.lock`. The whitelist uses
+  `/var/lib/openpath/whitelist.txt`, falling back to
+  `/etc/openpath/whitelist.txt` when only that file exists.
+- If the executable directory cannot be determined, the host writes an error
+  to stderr and exits non-zero.
+- The host does not read `OPENPATH_*`, `CAPTIVE_PORTAL_*`, `COMPUTERNAME`,
+  `HOSTNAME` or `SystemRoot` to make decisions. `LOCALAPPDATA`, `TEMP`,
+  `XDG_DATA_HOME`, `XDG_STATE_HOME` and `HOME` are read only to choose where
+  the per-user log and browser-activity heartbeat are written.
+- The Windows computer name comes from `GetComputerNameExW` (NetBIOS); on
+  Linux it comes from `/proc/sys/kernel/hostname`. The `schtasks.exe` folder
+  comes from `GetSystemWindowsDirectoryW`, never `SystemRoot`.
+
+Tests use a fixture descriptor, `openpath-native-host.fixture.json`, placed
+next to the executable in the test fixture. It is never installed or published.
+All fields are optional:
+
+| Field                                              | Effect                                                 |
+| -------------------------------------------------- | ------------------------------------------------------ |
+| `root`                                             | Absolute path prefixed to every fixed Linux path above |
+| `dnsLookup`, `portalProbe`                         | `false` disables DNS lookups or portal probing         |
+| `updateTimeoutMs`, `readyTimeoutMs`, `readyPollMs` | Fixed wait budgets/timings                             |
+| `logPath`, `activityPath`                          | Log and browser-activity file paths                    |
+
+If the descriptor exists but is not valid JSON, contains an unknown field, or
+`root` is not absolute, the host writes an error to stderr and exits non-zero.
+A valid descriptor adds one line to the log. The subcommands
+`runtime-dependency-overlay`, `--version` and `--health-check` neither read nor
+depend on the descriptor. This mechanism is safe because writing beside the
+installed executable already lets an attacker replace the executable itself.
+
+The Windows PowerShell fallback (`windows/scripts/OpenPath-NativeHost.ps1`)
+applies the same rule to its own process before loading any file: it deletes
+every `OPENPATH_*` and `CAPTIVE_PORTAL_*` variable, sets `PSModulePath` to
+`$PSHOME\Modules` (plus the Windows PowerShell modules folder on Windows),
+rebuilds `SystemRoot`/`WINDIR` from the parent of
+`[System.Environment]::SystemDirectory`, rebuilds `Path` from that
+`SystemDirectory` and its parent, fixes `PATHEXT` to
+`.COM;.EXE;.BAT;.CMD`, rebuilds `COMPUTERNAME` from .NET on Windows, and then
+sets `OPENPATH_WINDOWS_ROOT` to the root it derived from `$PSCommandPath` for
+the helpers it loads.
 
 ---
 

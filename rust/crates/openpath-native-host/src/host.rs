@@ -270,8 +270,20 @@ struct Host {
 
 pub fn run_native_host() -> i32 {
     let process_started = Instant::now();
-    let paths = HostPaths::discover();
+    let paths = match HostPaths::discover() {
+        Ok(paths) => paths,
+        Err(error) => {
+            eprintln!("openpath-native-host: {}", error);
+            return 1;
+        }
+    };
     let logger = Logger::new(paths.log_path.clone());
+    if let Some(descriptor) = paths.fixture_descriptor_path.as_ref() {
+        logger.write(&format!(
+            "Native host fixture descriptor loaded path={}",
+            descriptor.display()
+        ));
+    }
     logger.write(&format!(
         "Native host initialization completed pid={} log={}",
         std::process::id(),
@@ -532,11 +544,6 @@ impl Host {
         if !from_state.is_empty() {
             return from_state;
         }
-        if let Ok(version) = std::env::var("OPENPATH_VERSION") {
-            if !version.trim().is_empty() {
-                return version.trim().to_string();
-            }
-        }
         platform::embedded_version().to_string()
     }
 
@@ -640,15 +647,6 @@ impl Host {
                 hosts.push(domain);
             }
         }
-        if let Ok(raw) = std::env::var("CAPTIVE_PORTAL_SPLIT_DNS_HOSTS") {
-            for item in raw.split(',') {
-                if let Some(normalized) = normalize_host(item) {
-                    if !hosts.contains(&normalized) {
-                        hosts.push(normalized);
-                    }
-                }
-            }
-        }
         hosts
     }
 
@@ -703,7 +701,10 @@ impl Host {
                 "embeddedOnlyNavigationGuardDisabled",
             )
         } else {
-            conf_switch_on(&self.paths.navigation_guard_conf)
+            self.paths
+                .navigation_guard_conf
+                .as_deref()
+                .is_some_and(conf_switch_on)
         }
     }
 
@@ -745,11 +746,13 @@ impl Host {
     fn declared_portal_domains(&self, policy: &LoadedPolicy) -> Vec<String> {
         let mut domains = policy.snapshot.captive_hosts.clone();
         if !self.is_windows_policy_layout() {
-            let raw = read_text_shared(&self.paths.portal_domains_conf);
-            domains.extend(
-                raw.lines()
-                    .filter_map(|line| normalize_host(line.split('#').next().unwrap_or(""))),
-            );
+            if let Some(portal_domains_conf) = &self.paths.portal_domains_conf {
+                let raw = read_text_shared(portal_domains_conf);
+                domains.extend(
+                    raw.lines()
+                        .filter_map(|line| normalize_host(line.split('#').next().unwrap_or(""))),
+                );
+            }
         }
         domains
     }
@@ -792,7 +795,7 @@ impl Host {
     }
 
     fn disabled_flag_active(&self) -> bool {
-        if cfg!(windows) && std::env::var_os("OPENPATH_SYSTEM_DISABLED_FLAG").is_none() {
+        if cfg!(windows) {
             return false;
         }
         self.paths.system_disabled_flag.is_file()
@@ -964,15 +967,8 @@ impl Host {
         if pairs.is_empty() {
             return (true, 0);
         }
-        let timeout_ms = std::env::var("OPENPATH_RUNTIME_DEPENDENCY_READY_TIMEOUT_MS")
-            .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-            .unwrap_or(8_000);
-        let poll_ms = std::env::var("OPENPATH_RUNTIME_DEPENDENCY_READY_POLL_MS")
-            .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-            .unwrap_or(100)
-            .clamp(10, 1000);
+        let timeout_ms = self.paths.ready_timeout_ms.unwrap_or(8_000);
+        let poll_ms = self.paths.ready_poll_ms;
         let started = Instant::now();
         let deadline = started + std::time::Duration::from_millis(timeout_ms);
         loop {
@@ -1204,15 +1200,11 @@ impl Host {
                 }
             }
         } else {
-            let timeout_ms = std::env::var("OPENPATH_RUNTIME_DEPENDENCY_READY_TIMEOUT_MS")
-                .ok()
-                .and_then(|value| value.parse::<u64>().ok())
+            let timeout_ms = self
+                .paths
+                .ready_timeout_ms
                 .unwrap_or(timeout_seconds * 1000);
-            let poll_ms = std::env::var("OPENPATH_RUNTIME_DEPENDENCY_READY_POLL_MS")
-                .ok()
-                .and_then(|value| value.parse::<u64>().ok())
-                .unwrap_or(100)
-                .clamp(10, 1000);
+            let poll_ms = self.paths.ready_poll_ms;
             let (ready, wait_ms) =
                 platform::wait_condition(timeout_ms.div_ceil(1000).max(1), poll_ms, || {
                     self.whitelist_contains_domains(domains)
@@ -1275,20 +1267,22 @@ impl Host {
                 "domains": domains,
             });
         }
-        if let Some(parent) = self.paths.update_lock_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let lock_file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.paths.update_lock_path);
-        let _guard = match lock_file {
-            Ok(file) => {
+        let _guard = self
+            .paths
+            .update_lock_path
+            .as_deref()
+            .and_then(|lock_path| {
+                if let Some(parent) = lock_path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let file = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(lock_path)
+                    .ok()?;
                 let _ = file.lock();
                 Some(file)
-            }
-            Err(_) => None,
-        };
+            });
         if requires_convergence && self.whitelist_contains_domains(domains) {
             return json!({
                 "success": true,
@@ -1297,19 +1291,22 @@ impl Host {
                 "domains": domains,
             });
         }
-        if !self.paths.update_script.is_file() {
+        let Some(update_script) = self
+            .paths
+            .update_script
+            .as_deref()
+            .filter(|path| path.is_file())
+        else {
             return json!({
                 "success": false,
                 "action": "update-whitelist",
                 "domains": domains,
                 "error": "Update script not found",
             });
-        }
+        };
         let started = Instant::now();
-        let outcome = match platform::run_update_script(
-            &self.paths.update_script,
-            self.paths.update_timeout_ms,
-        ) {
+        let outcome = match platform::run_update_script(update_script, self.paths.update_timeout_ms)
+        {
             Ok(outcome) => outcome,
             Err(error) => {
                 return json!({
@@ -1655,7 +1652,7 @@ impl Host {
                 _ => platform::PortalProbeState::NoNetwork,
             };
         }
-        platform::probe_portal_state(Duration::from_secs(2))
+        platform::probe_portal_state(self.paths.portal_probe, Duration::from_secs(2))
     }
 
     fn invoke_authenticated_captive_portal_restore_if_needed(&mut self) {
@@ -1762,7 +1759,7 @@ impl Host {
             let loopback = is_loopback_host(&domain);
             let (resolved_ip, resolves) = if self.is_windows_policy_layout() {
                 let resolved_ip = if in_whitelist && !loopback && decision.reason != "loopback" {
-                    platform::resolve_domain_ip(&domain)
+                    platform::resolve_domain_ip(&domain, self.paths.dns_lookup)
                         .map(Value::String)
                         .unwrap_or(Value::Null)
                 } else {
@@ -1773,7 +1770,7 @@ impl Host {
                 let resolution = if loopback {
                     platform::DomainResolution::unresolved()
                 } else {
-                    platform::resolve_domain(&domain)
+                    platform::resolve_domain(&domain, self.paths.dns_lookup)
                 };
                 (
                     resolution
@@ -3581,6 +3578,7 @@ pub fn parse_frames_for_test(bytes: &[u8]) -> Vec<Value> {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)] // Test fixtures may use the system temporary directory.
 mod tests {
     use super::*;
 
@@ -3691,20 +3689,25 @@ mod tests {
             log_path: root.join("native-host.log"),
             activity_path: root.join("browser-activity.json"),
             system_disabled_flag: root.join("disabled.flag"),
-            transport_conf: root.join("transport.conf"),
-            diagnostics_conf: root.join("diagnostics.conf"),
-            navigation_guard_conf: root.join("embedded-only-navigation-guard.conf"),
+            transport_conf: Some(root.join("transport.conf")),
+            diagnostics_conf: Some(root.join("diagnostics.conf")),
+            navigation_guard_conf: Some(root.join("embedded-only-navigation-guard.conf")),
             captive_public_path: root.join("captive-portal-public.json"),
             captive_state_path: root.join("captive-portal-active.state"),
-            portal_domains_conf: root.join("captive-portal-domains.conf"),
+            portal_domains_conf: Some(root.join("captive-portal-domains.conf")),
             failure_mode_public_path: root.join("dns-failure-mode-public.json"),
             health_status_path: root.join("health-status"),
-            update_script: root.join("update.sh"),
+            update_script: Some(root.join("update.sh")),
             update_timeout_ms: 1000,
-            update_lock_path: root.join("update.lock"),
-            control_endpoint: root.join("control.sock"),
-            etc_dir: root.join("etc"),
+            ready_timeout_ms: None,
+            ready_poll_ms: 100,
+            update_lock_path: Some(root.join("update.lock")),
+            control_endpoint: Some(root.join("control.sock")),
+            etc_dir: Some(root.join("etc")),
             data_dir: root.to_path_buf(),
+            dns_lookup: true,
+            portal_probe: true,
+            fixture_descriptor_path: None,
         };
         Host {
             paths,
@@ -3906,7 +3909,7 @@ mod tests {
     fn update_trigger_lock_uses_writable_log_directory() {
         let root = unique_test_root("update-lock-dir");
         let log_dir = root.join("localappdata");
-        let mut paths = HostPaths::discover();
+        let mut paths = HostPaths::discover().unwrap();
         paths.log_path = log_dir.join("native-host.log");
         paths.data_dir = root.join("readonly-data");
         let lock = acquire_update_trigger_lock(&paths);

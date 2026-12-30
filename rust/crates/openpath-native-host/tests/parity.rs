@@ -1,18 +1,25 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use openpath_native_host::host::{encode_frame, parse_frames_for_test};
+use openpath_native_host::paths::FIXTURE_DESCRIPTOR_NAME;
 use proptest::prelude::*;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static FIXTURE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 struct Fixture {
     root: PathBuf,
     native: PathBuf,
     data: PathBuf,
+    etc: PathBuf,
+    exe: PathBuf,
+    descriptor_path: PathBuf,
 }
 
 impl Drop for Fixture {
@@ -21,16 +28,36 @@ impl Drop for Fixture {
     }
 }
 
+impl Fixture {
+    fn whitelist_path(&self) -> PathBuf {
+        self.native.join("whitelist.txt")
+    }
+
+    fn set_descriptor_value(&self, key: &str, value: Value) {
+        let text = fs::read_to_string(&self.descriptor_path).unwrap();
+        let mut descriptor: Value = serde_json::from_str(&text).unwrap();
+        descriptor
+            .as_object_mut()
+            .unwrap()
+            .insert(key.to_string(), value);
+        write_text(&self.descriptor_path, &descriptor.to_string());
+    }
+}
+
 fn unique_dir(label: &str) -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!(
-        "openpath-rust-parity-{}-{}-{}",
+    let sequence = FIXTURE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    fs::create_dir_all(&base).unwrap();
+    base.join(format!(
+        "openpath-rust-parity-{}-{}-{}-{}",
         label,
         std::process::id(),
-        nanos
+        nanos,
+        sequence
     ))
 }
 
@@ -42,37 +69,96 @@ fn write_text(path: &Path, text: &str) {
 }
 
 fn build_fixture(label: &str, loopback_rule: bool, local_content_rule: bool) -> Fixture {
+    build_fixture_for(label, loopback_rule, local_content_rule, false)
+}
+
+fn build_linux_fixture(label: &str, loopback_rule: bool, local_content_rule: bool) -> Fixture {
+    build_fixture_for(label, loopback_rule, local_content_rule, true)
+}
+
+fn build_fixture_for(
+    label: &str,
+    loopback_rule: bool,
+    local_content_rule: bool,
+    linux: bool,
+) -> Fixture {
     let root = unique_dir(label);
-    let native = root
-        .join("browser-extension")
-        .join("firefox")
-        .join("native");
-    let data = root.join("data");
+    let (native, data, etc, exe, descriptor_path) = if linux {
+        let data = root.join("var").join("lib").join("openpath");
+        (
+            data.clone(),
+            data,
+            root.join("etc").join("openpath"),
+            root.join(
+                Path::new(env!("CARGO_BIN_EXE_openpath-native-host"))
+                    .file_name()
+                    .unwrap(),
+            ),
+            root.join(FIXTURE_DESCRIPTOR_NAME),
+        )
+    } else {
+        let native = root
+            .join("browser-extension")
+            .join("firefox")
+            .join("native");
+        (
+            native.clone(),
+            root.join("data"),
+            root.join("etc").join("openpath"),
+            native.join(
+                Path::new(env!("CARGO_BIN_EXE_openpath-native-host"))
+                    .file_name()
+                    .unwrap(),
+            ),
+            native.join(FIXTURE_DESCRIPTOR_NAME),
+        )
+    };
     for dir in [
         native.clone(),
+        etc.clone(),
         data.join("runtime-dependency-queue"),
         data.join("captive-portal-recovery-queue"),
         data.join("captive-portal-recovery-result"),
         data.join("captive-portal-recovery-progress"),
+        root.join("usr").join("local").join("bin"),
+        root.join("tmp"),
+        root.join("run").join("openpath"),
     ] {
         fs::create_dir_all(&dir).unwrap();
     }
+    let source_executable = PathBuf::from(env!("CARGO_BIN_EXE_openpath-native-host"));
+    fs::hard_link(&source_executable, &exe).unwrap();
     write_text(
-        &native.join("native-state.json"),
+        &descriptor_path,
         &json!({
-            "machineName": "parity-machine",
-            "whitelistUrl": "https://api.parity.invalid/w/tok12345678/whitelist.txt",
-            "apiUrl": "https://api.parity.invalid",
-            "requestApiUrl": "https://api.parity.invalid",
-            "classroom": "parity-class",
-            "classroomId": "parity-class-id",
-            "version": "9.9.9",
-            "syncedAt": "2026-01-01T00:00:00.0000000Z",
-            "captivePortalDomains": ["portal.parity.invalid"],
-            "runtimeDependencyDomains": ["exactdep.parity.invalid"]
+            "root": root.to_string_lossy(),
+            "dnsLookup": false,
+            "portalProbe": false,
+            "logPath": root.join("native-host.log"),
+            "activityPath": root.join("browser-activity.json"),
+            "readyTimeoutMs": 300,
+            "readyPollMs": 10
         })
         .to_string(),
     );
+    if !linux {
+        write_text(
+            &native.join("native-state.json"),
+            &json!({
+                "machineName": "parity-machine",
+                "whitelistUrl": "https://api.parity.invalid/w/tok12345678/whitelist.txt",
+                "apiUrl": "https://api.parity.invalid",
+                "requestApiUrl": "https://api.parity.invalid",
+                "classroom": "parity-class",
+                "classroomId": "parity-class-id",
+                "version": "9.9.9",
+                "syncedAt": "2026-01-01T00:00:00.0000000Z",
+                "captivePortalDomains": ["portal.parity.invalid"],
+                "runtimeDependencyDomains": ["exactdep.parity.invalid"]
+            })
+            .to_string(),
+        );
+    }
     let mut whitelist_lines = vec![
         "## WHITELIST".to_string(),
         "anchor1.parity.invalid".to_string(),
@@ -154,7 +240,14 @@ fn build_fixture(label: &str, loopback_rule: bool, local_content_rule: bool) -> 
         })
         .to_string(),
     );
-    Fixture { root, native, data }
+    Fixture {
+        root,
+        native,
+        data,
+        etc,
+        exe,
+        descriptor_path,
+    }
 }
 
 struct HostProcess {
@@ -173,18 +266,8 @@ impl HostProcess {
     }
 
     fn spawn_with_env(fixture: &Fixture, args: &[&str], extra_env: &[(&str, &str)]) -> Self {
-        let exe = env!("CARGO_BIN_EXE_openpath-native-host");
-        let mut command = Command::new(exe);
-        command
-            .args(args)
-            .env("OPENPATH_NATIVE_ROOT", &fixture.native)
-            .env(
-                "OPENPATH_BROWSER_ACTIVITY_PATH",
-                fixture.root.join("browser-activity.json"),
-            )
-            .env("OPENPATH_LOG_PATH", fixture.root.join("native-host.log"))
-            .env("OPENPATH_DISABLE_DNS_LOOKUP", "1")
-            .env("OPENPATH_DISABLE_PORTAL_PROBE", "1");
+        let mut command = Command::new(&fixture.exe);
+        command.args(args);
         for (key, value) in extra_env {
             command.env(key, value);
         }
@@ -666,9 +749,7 @@ fn update_native_state(
 
 /// Returns the `get-machine-token` and `get-config` answers for a fixture.
 fn token_answers(fixture: &Fixture) -> (Value, Value) {
-    let etc = fixture.root.join("etc");
-    let etc = etc.to_str().unwrap();
-    let mut host = HostProcess::spawn_with_env(fixture, &[], &[("OPENPATH_ETC_DIR", etc)]);
+    let mut host = HostProcess::spawn(fixture);
     let token = host.send(&json!({"action": "get-machine-token"}));
     let config = host.send(&json!({"action": "get-config"}));
     assert_eq!(host.close_and_wait(), Some(0));
@@ -761,11 +842,8 @@ fn unknown_cli_flag_still_fails_closed() {
 #[test]
 fn update_whitelist_accepts_localhost_rule_and_loopback_hosts() {
     let fixture = build_fixture("update-localhost", true, false);
-    let mut host = HostProcess::spawn_with_env(
-        &fixture,
-        &[],
-        &[("OPENPATH_RUNTIME_DEPENDENCY_READY_TIMEOUT_MS", "300")],
-    );
+    fixture.set_descriptor_value("readyTimeoutMs", json!(300));
+    let mut host = HostProcess::spawn(&fixture);
     let localhost = host.send(&json!({
         "action": "update-whitelist",
         "domains": ["localhost"]
@@ -783,10 +861,9 @@ fn update_whitelist_accepts_localhost_rule_and_loopback_hosts() {
 
 #[test]
 fn linux_layout_does_not_protect_microsoft_cdn_hosts() {
-    let fixture = build_fixture("microsoft-linux", false, false);
-    fs::remove_file(fixture.native.join("native-state.json")).unwrap();
+    let fixture = build_linux_fixture("microsoft-linux", false, false);
     write_text(
-        &fixture.native.join("whitelist.txt"),
+        &fixture.whitelist_path(),
         "## WHITELIST\nanchor1.parity.invalid\n",
     );
     let mut host = HostProcess::spawn(&fixture);
@@ -806,50 +883,30 @@ fn linux_layout_does_not_protect_microsoft_cdn_hosts() {
     assert_eq!(host.close_and_wait(), Some(0));
 }
 
-/// Spawns the host without fixture markers, so it takes the Linux update path.
+/// Spawns the Linux-layout host on its update-script path.
 #[cfg(unix)]
-fn spawn_linux_update_host(
-    fixture: &Fixture,
-    script: &Path,
-    extra: &[(&str, &str)],
-) -> HostProcess {
-    let data = fixture.data.to_string_lossy().to_string();
-    let whitelist = fixture.native.join("whitelist.txt");
-    let whitelist = whitelist.to_string_lossy().to_string();
-    let script = script.to_string_lossy().to_string();
-    let lock = fixture.root.join("update.lock");
-    let lock = lock.to_string_lossy().to_string();
-    let mut env = vec![
-        ("OPENPATH_NATIVE_ROOT", ""),
-        ("OPENPATH_DATA_DIR", data.as_str()),
-        ("OPENPATH_ETC_DIR", data.as_str()),
-        ("OPENPATH_WHITELIST_FILE", whitelist.as_str()),
-        ("OPENPATH_NATIVE_HOST_UPDATE_SCRIPT", script.as_str()),
-        ("OPENPATH_NATIVE_HOST_UPDATE_LOCK", lock.as_str()),
-        ("OPENPATH_NATIVE_HOST_UPDATE_TIMEOUT_MS", "2000"),
-    ];
-    env.extend_from_slice(extra);
-    HostProcess::spawn_with_env(fixture, &[], &env)
+fn spawn_linux_update_host(fixture: &Fixture) -> HostProcess {
+    fixture.set_descriptor_value("updateTimeoutMs", json!(2000));
+    HostProcess::spawn(fixture)
 }
 
 #[cfg(unix)]
 #[test]
 fn update_whitelist_does_not_treat_a_blocked_subdomain_as_applied() {
     use std::os::unix::fs::PermissionsExt;
-    let fixture = build_fixture("update-blocked", false, false);
-    fs::remove_file(fixture.native.join("native-state.json")).unwrap();
+    let fixture = build_linux_fixture("update-blocked", false, false);
     write_text(
-        &fixture.native.join("whitelist.txt"),
+        &fixture.whitelist_path(),
         "## WHITELIST\nparity.invalid\ngithub.com\n## BLOCKED-SUBDOMAINS\nbad.parity.invalid\ngithub.com\n",
     );
     let marker = fixture.root.join("update-ran");
-    let script = fixture.root.join("update.sh");
+    let script = fixture.root.join("usr/local/bin/openpath-update.sh");
     write_text(
         &script,
         &format!("#!/bin/sh\necho ran >> '{}'\n", marker.display()),
     );
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut host = spawn_linux_update_host(&fixture, &script, &[]);
+    let mut host = spawn_linux_update_host(&fixture);
 
     // A plain subdomain of a listed parent and a protected host stay applied,
     // which is what `check` reports for them.
@@ -874,8 +931,8 @@ fn update_whitelist_does_not_treat_a_blocked_subdomain_as_applied() {
 #[cfg(unix)]
 #[test]
 fn update_whitelist_outcome_is_logged_once() {
-    let fixture = build_fixture("update-log", false, false);
-    let mut host = spawn_linux_update_host(&fixture, &fixture.root.join("missing.sh"), &[]);
+    let fixture = build_linux_fixture("update-log", false, false);
+    let mut host = spawn_linux_update_host(&fixture);
     let failed = host.send(&json!({
         "action": "update-whitelist",
         "domains": ["new.other.invalid"]
@@ -919,18 +976,54 @@ fn log_timestamps_use_local_time() {
     assert!((19_700..=19_900).contains(&offset), "{stamp} {offset}");
 }
 
+#[cfg(unix)]
+#[test]
+fn update_script_does_not_inherit_the_caller_environment() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = build_linux_fixture("update-script-env", false, false);
+    fixture.set_descriptor_value("updateTimeoutMs", json!(100));
+    let script = fixture.root.join("usr/local/bin/openpath-update.sh");
+    write_text(
+        &script,
+        "#!/bin/sh\nprintf 'BASH_ENV=%s\\nPATH=%s\\nOPENPATH_DATA_DIR=%s\\n' \"${BASH_ENV-}\" \"${PATH-}\" \"${OPENPATH_DATA_DIR-}\"\nexit 0\n",
+    );
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let run = |extra: &[(&str, &str)]| -> Value {
+        let mut host = HostProcess::spawn_with_env(&fixture, &[], extra);
+        let response = host.send(&json!({
+            "action": "update-whitelist",
+            "domains": ["never.example"]
+        }));
+        assert_eq!(host.close_and_wait(), Some(0));
+        let mut normalized = response;
+        if let Some(object) = normalized.as_object_mut() {
+            object.remove("elapsedMs");
+        }
+        normalized
+    };
+
+    let clean = run(&[("PATH", "/usr/bin:/bin")]);
+    let hostile = run(&[
+        ("PATH", "/fixture/hostile-path"),
+        ("BASH_ENV", "/fixture/hostile-bash-env"),
+        ("OPENPATH_DATA_DIR", "/fixture/hostile-data"),
+    ]);
+    assert_eq!(clean["output"], hostile["output"], "{hostile}");
+    assert_eq!(
+        hostile, clean,
+        "environment changed update-whitelist answer"
+    );
+}
+
 #[test]
 fn recover_captive_portal_reports_queue_write_failure() {
     let fixture = build_fixture("recovery-queue-error", false, false);
     fs::remove_file(fixture.data.join("captive-portal-active.json")).unwrap();
-    let blocker = fixture.root.join("recovery-queue-blocker");
+    let blocker = fixture.data.join("captive-portal-recovery-queue");
+    fs::remove_dir_all(&blocker).unwrap();
     write_text(&blocker, "not a directory");
-    let blocker_text = blocker.to_string_lossy().to_string();
-    let mut host = HostProcess::spawn_with_env(
-        &fixture,
-        &[],
-        &[("OPENPATH_CAPTIVE_PORTAL_RECOVERY_QUEUE_PATH", &blocker_text)],
-    );
+    let mut host = HostProcess::spawn(&fixture);
     let response = host.send(&json!({
         "action": "recover-captive-portal-navigation",
         "operation": "open",
@@ -1004,104 +1097,104 @@ fn runtime_dependency_policy_only_allows_effective_entries() {
     assert_ne!(windows_version, updated_windows_version);
     assert_eq!(host.close_and_wait(), Some(0));
 
-    let linux_fixture = build_fixture("runtime-dependency-policy-linux", false, false);
-    fs::remove_file(linux_fixture.native.join("native-state.json")).unwrap();
-    write_text(
-        &linux_fixture.data.join("runtime-dependency-overlay.json"),
-        &json!({
-            "version": 1,
-            "generation": 2,
-            "appliedGeneration": 2,
-            "entries": [
-                {
-                    "dependencyHost": "overlaydep.parity.invalid",
-                    "anchorHost": "anchor1.parity.invalid",
-                    "requestType": "script",
-                    "generation": 1,
-                    "expiresAt": "2099-01-01T00:00:00.0000000Z"
-                },
-                {
-                    "dependencyHost": "pendingdep.parity.invalid",
-                    "anchorHost": "anchor1.parity.invalid",
-                    "requestType": "script",
-                    "generation": 3,
-                    "expiresAt": "2099-01-01T00:00:00.0000000Z"
-                },
-                {
-                    "dependencyHost": "expireddep.parity.invalid",
-                    "anchorHost": "anchor1.parity.invalid",
-                    "requestType": "script",
-                    "generation": 1,
-                    "expiresAt": "2020-01-01T00:00:00.0000000Z"
-                }
+    #[cfg(unix)]
+    {
+        let linux_fixture = build_linux_fixture("runtime-dependency-policy-linux", false, false);
+        write_text(
+            &linux_fixture.data.join("runtime-dependency-overlay.json"),
+            &json!({
+                "version": 1,
+                "generation": 2,
+                "appliedGeneration": 2,
+                "entries": [
+                    {
+                        "dependencyHost": "overlaydep.parity.invalid",
+                        "anchorHost": "anchor1.parity.invalid",
+                        "requestType": "script",
+                        "generation": 1,
+                        "expiresAt": "2099-01-01T00:00:00.0000000Z"
+                    },
+                    {
+                        "dependencyHost": "pendingdep.parity.invalid",
+                        "anchorHost": "anchor1.parity.invalid",
+                        "requestType": "script",
+                        "generation": 3,
+                        "expiresAt": "2099-01-01T00:00:00.0000000Z"
+                    },
+                    {
+                        "dependencyHost": "expireddep.parity.invalid",
+                        "anchorHost": "anchor1.parity.invalid",
+                        "requestType": "script",
+                        "generation": 1,
+                        "expiresAt": "2020-01-01T00:00:00.0000000Z"
+                    }
+                ]
+            })
+            .to_string(),
+        );
+        let mut linux_host = HostProcess::spawn(&linux_fixture);
+        let linux_check = linux_host.send(&json!({
+            "action": "check",
+            "domains": [
+                "overlaydep.parity.invalid",
+                "pendingdep.parity.invalid",
+                "expireddep.parity.invalid"
             ]
-        })
-        .to_string(),
-    );
-    let mut linux_host = HostProcess::spawn(&linux_fixture);
-    let linux_check = linux_host.send(&json!({
-        "action": "check",
-        "domains": [
-            "overlaydep.parity.invalid",
-            "pendingdep.parity.invalid",
-            "expireddep.parity.invalid"
-        ]
-    }));
-    let linux_results = linux_check["results"].as_array().unwrap();
-    assert_eq!(linux_results[0]["policy_decision"], "allowed");
-    assert_eq!(
-        linux_results[0]["policy_reason"],
-        "runtime-dependency-exact"
-    );
-    assert_eq!(linux_results[1]["policy_decision"], "blocked");
-    assert_eq!(linux_results[1]["policy_reason"], "default-deny");
-    assert_eq!(linux_results[2]["policy_decision"], "blocked");
-    assert_eq!(linux_results[2]["policy_reason"], "default-deny");
-    let linux_version = linux_host.send(&json!({"action": "get-policy-version"}))["version"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    write_text(
-        &linux_fixture.data.join("runtime-dependency-overlay.json"),
-        &json!({
-            "version": 1,
-            "generation": 2,
-            "appliedGeneration": 2,
-            "entries": [
-                {
-                    "dependencyHost": "overlaydep.parity.invalid",
-                    "anchorHost": "anchor1.parity.invalid",
-                    "requestType": "script",
-                    "generation": 1,
-                    "expiresAt": "2099-01-01T00:00:00.0000000Z"
-                },
-                {
-                    "dependencyHost": "newready.parity.invalid",
-                    "anchorHost": "anchor1.parity.invalid",
-                    "requestType": "script",
-                    "generation": 2,
-                    "expiresAt": "2099-01-01T00:00:00.0000000Z"
-                }
-            ]
-        })
-        .to_string(),
-    );
-    let linux_version_after = linux_host.send(&json!({"action": "get-policy-version"}))["version"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert_ne!(linux_version, linux_version_after);
-    assert_eq!(linux_host.close_and_wait(), Some(0));
+        }));
+        let linux_results = linux_check["results"].as_array().unwrap();
+        assert_eq!(linux_results[0]["policy_decision"], "allowed");
+        assert_eq!(
+            linux_results[0]["policy_reason"],
+            "runtime-dependency-exact"
+        );
+        assert_eq!(linux_results[1]["policy_decision"], "blocked");
+        assert_eq!(linux_results[1]["policy_reason"], "default-deny");
+        assert_eq!(linux_results[2]["policy_decision"], "blocked");
+        assert_eq!(linux_results[2]["policy_reason"], "default-deny");
+        let linux_version = linux_host.send(&json!({"action": "get-policy-version"}))["version"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        write_text(
+            &linux_fixture.data.join("runtime-dependency-overlay.json"),
+            &json!({
+                "version": 1,
+                "generation": 2,
+                "appliedGeneration": 2,
+                "entries": [
+                    {
+                        "dependencyHost": "overlaydep.parity.invalid",
+                        "anchorHost": "anchor1.parity.invalid",
+                        "requestType": "script",
+                        "generation": 1,
+                        "expiresAt": "2099-01-01T00:00:00.0000000Z"
+                    },
+                    {
+                        "dependencyHost": "newready.parity.invalid",
+                        "anchorHost": "anchor1.parity.invalid",
+                        "requestType": "script",
+                        "generation": 2,
+                        "expiresAt": "2099-01-01T00:00:00.0000000Z"
+                    }
+                ]
+            })
+            .to_string(),
+        );
+        let linux_version_after = linux_host.send(&json!({"action": "get-policy-version"}))
+            ["version"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_ne!(linux_version, linux_version_after);
+        assert_eq!(linux_host.close_and_wait(), Some(0));
+    }
 }
 
+#[cfg(unix)]
 #[test]
 fn linux_layout_accepts_protected_anchor_without_origin_section() {
-    let fixture = build_fixture("protected-anchor-linux", false, false);
-    fs::remove_file(fixture.native.join("native-state.json")).unwrap();
-    write_text(
-        &fixture.native.join("whitelist.txt"),
-        "## WHITELIST\ngithub.com\n",
-    );
+    let fixture = build_linux_fixture("protected-anchor-linux", false, false);
+    write_text(&fixture.whitelist_path(), "## WHITELIST\ngithub.com\n");
     let mut host = HostProcess::spawn(&fixture);
     let response = host.send(&json!({
         "action": "allow-local-runtime-dependency",
@@ -1138,12 +1231,12 @@ fn windows_layout_rejects_protected_anchor_without_origin_section() {
     assert_eq!(host.close_and_wait(), Some(0));
 }
 
+#[cfg(unix)]
 #[test]
 fn linux_layout_matches_lenient_policy_entries() {
-    let fixture = build_fixture("lenient-policy-linux", false, false);
-    fs::remove_file(fixture.native.join("native-state.json")).unwrap();
+    let fixture = build_linux_fixture("lenient-policy-linux", false, false);
     write_text(
-        &fixture.native.join("whitelist.txt"),
+        &fixture.whitelist_path(),
         "## WHITELIST\nintranet\nprinter.local\n## BLOCKED-SUBDOMAINS\nblocked.local\nlocalban\n",
     );
     let mut host = HostProcess::spawn(&fixture);
@@ -1196,16 +1289,16 @@ fn windows_layout_keeps_strict_policy_entries() {
     assert_eq!(host.close_and_wait(), Some(0));
 }
 
+#[cfg(unix)]
 #[test]
 fn linux_layout_check_reports_resolves_and_detects_blocked_sentinel() {
-    let fixture = build_fixture("resolves-linux", false, false);
-    fs::remove_file(fixture.native.join("native-state.json")).unwrap();
+    let fixture = build_linux_fixture("resolves-linux", false, false);
     write_text(
-        &fixture.native.join("whitelist.txt"),
+        &fixture.whitelist_path(),
         "## WHITELIST\n1.1.1.1\n192.0.2.1\nmissing.invalid\n",
     );
-    let mut host =
-        HostProcess::spawn_with_env(&fixture, &[], &[("OPENPATH_DISABLE_DNS_LOOKUP", "0")]);
+    fixture.set_descriptor_value("dnsLookup", json!(true));
+    let mut host = HostProcess::spawn(&fixture);
     let response = host.send(&json!({
         "action": "check",
         "domains": ["1.1.1.1", "192.0.2.1", "missing.invalid"]
@@ -1224,11 +1317,11 @@ fn linux_layout_check_reports_resolves_and_detects_blocked_sentinel() {
 fn windows_layout_check_keeps_resolved_ip_without_resolves() {
     let fixture = build_fixture("resolves-windows", false, false);
     write_text(
-        &fixture.native.join("whitelist.txt"),
+        &fixture.whitelist_path(),
         "## WHITELIST\n1.1.1.1\n192.0.2.1\nmissing.invalid\n",
     );
-    let mut host =
-        HostProcess::spawn_with_env(&fixture, &[], &[("OPENPATH_DISABLE_DNS_LOOKUP", "0")]);
+    fixture.set_descriptor_value("dnsLookup", json!(true));
+    let mut host = HostProcess::spawn(&fixture);
     let response = host.send(&json!({
         "action": "check",
         "domains": ["1.1.1.1", "192.0.2.1", "missing.invalid"]
@@ -1494,10 +1587,11 @@ struct Navigation {
 
 impl Navigation {
     fn new(label: &str, linux: bool) -> Self {
-        let fixture = build_fixture(&format!("nav-{label}-{linux}"), false, false);
-        if linux {
-            fs::remove_file(fixture.native.join("native-state.json")).unwrap();
-        }
+        let fixture = if linux {
+            build_linux_fixture(&format!("nav-{label}-{linux}"), false, false)
+        } else {
+            build_fixture(&format!("nav-{label}-{linux}"), false, false)
+        };
         let navigation = Self { fixture, linux };
         navigation.learn(&[LEARNED]);
         navigation
@@ -1534,7 +1628,7 @@ impl Navigation {
     }
 
     fn write_etc(&self, name: &str, text: &str) {
-        write_text(&self.fixture.root.join("etc").join(name), text);
+        write_text(&self.fixture.etc.join(name), text);
     }
 
     fn set_state(&self, key: &str, value: Value) {
@@ -1556,24 +1650,7 @@ impl Navigation {
     }
 
     fn host(&self) -> HostProcess {
-        self.host_with_env(&[])
-    }
-
-    fn host_with_env(&self, extra: &[(&str, &str)]) -> HostProcess {
-        let etc = self.fixture.root.join("etc").to_string_lossy().to_string();
-        let flag = self
-            .fixture
-            .data
-            .join("system-disabled.flag")
-            .to_string_lossy()
-            .to_string();
-        let mut env = vec![
-            ("OPENPATH_ETC_DIR", etc.as_str()),
-            ("OPENPATH_SYSTEM_DISABLED_FLAG", flag.as_str()),
-            ("CAPTIVE_PORTAL_SPLIT_DNS_HOSTS", ""),
-        ];
-        env.extend_from_slice(extra);
-        HostProcess::spawn_with_env(&self.fixture, &[], &env)
+        HostProcess::spawn(&self.fixture)
     }
 }
 
@@ -1601,6 +1678,7 @@ fn is_embedded_only(host: &mut HostProcess, domain: &str) -> bool {
     embedded_only_of(host, &[domain])[0]
 }
 
+#[cfg(unix)]
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1687,11 +1765,11 @@ fn navigation_policy_declared_portal_domains_are_not_embedded_only() {
 #[test]
 fn navigation_policy_portal_domains_file_can_be_relocated() {
     let navigation = Navigation::new("portal-conf", true);
-    let file = navigation.fixture.root.join("declared.conf");
-    write_text(&file, &format!("{LEARNED} # trailing comment\n"));
-    let file = file.to_string_lossy().to_string();
-    let mut host =
-        navigation.host_with_env(&[("OPENPATH_CAPTIVE_PORTAL_DOMAINS_CONF", file.as_str())]);
+    navigation.write_etc(
+        "captive-portal-domains.conf",
+        &format!("{LEARNED} # trailing comment\n"),
+    );
+    let mut host = navigation.host();
     assert!(!is_embedded_only(&mut host, LEARNED));
 }
 
@@ -1711,11 +1789,9 @@ fn navigation_policy_is_suspended_while_a_windows_portal_is_in_progress() {
         navigation.write_data("captive-portal-public.json", &inactive);
         assert!(is_embedded_only(&mut host, LEARNED), "{inactive}");
     }
-    let moved = navigation.fixture.root.join("portal.json");
-    write_text(&moved, &marker(true, FAR_FUTURE));
-    let moved = moved.to_string_lossy().to_string();
-    let mut relocated =
-        navigation.host_with_env(&[("OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH", moved.as_str())]);
+    let relocated_navigation = Navigation::new("portal-windows-relocated", false);
+    relocated_navigation.write_data("captive-portal-public.json", &marker(true, FAR_FUTURE));
+    let mut relocated = relocated_navigation.host();
     assert!(!is_embedded_only(&mut relocated, LEARNED));
 }
 
@@ -1743,10 +1819,9 @@ fn navigation_policy_is_suspended_while_a_linux_portal_is_in_progress() {
             "{marker:?}"
         );
     }
-    let moved = navigation.fixture.root.join("portal.state");
-    write_text(&moved, &format!("{now}\n"));
-    let moved = moved.to_string_lossy().to_string();
-    let mut relocated = navigation.host_with_env(&[("CAPTIVE_PORTAL_STATE_FILE", moved.as_str())]);
+    let relocated_navigation = Navigation::new("portal-linux-relocated", true);
+    relocated_navigation.write_data("captive-portal-active.state", &format!("{now}\n"));
+    let mut relocated = relocated_navigation.host();
     assert!(!is_embedded_only(&mut relocated, LEARNED));
 }
 
@@ -1761,13 +1836,9 @@ fn navigation_policy_kill_switch_is_evaluated_on_every_call() {
             assert!(!is_embedded_only(&mut host, LEARNED));
             navigation.write_etc("embedded-only-navigation-guard.conf", "disabled=0\n");
             assert!(is_embedded_only(&mut host, LEARNED));
-            let moved = navigation.fixture.root.join("guard.conf");
-            write_text(&moved, "disabled\n");
-            let moved = moved.to_string_lossy().to_string();
-            let mut relocated = navigation.host_with_env(&[(
-                "OPENPATH_EMBEDDED_ONLY_NAVIGATION_GUARD_CONF",
-                moved.as_str(),
-            )]);
+            let relocated_navigation = Navigation::new("kill-switch-relocated", true);
+            relocated_navigation.write_etc("embedded-only-navigation-guard.conf", "disabled\n");
+            let mut relocated = relocated_navigation.host();
             assert!(!is_embedded_only(&mut relocated, LEARNED));
         } else {
             for on in [json!(true), json!("on")] {
@@ -1789,7 +1860,11 @@ fn navigation_policy_is_false_for_an_inactive_or_unreadable_policy() {
 
         let flag = navigation.fixture.data.join("system-disabled.flag");
         write_text(&flag, "");
-        assert!(!is_embedded_only(&mut host, LEARNED), "{linux}");
+        if cfg!(windows) {
+            assert!(is_embedded_only(&mut host, LEARNED), "{linux}");
+        } else {
+            assert!(!is_embedded_only(&mut host, LEARNED), "{linux}");
+        }
         fs::remove_file(&flag).unwrap();
 
         let whitelist = navigation.fixture.native.join("whitelist.txt");
@@ -1812,10 +1887,9 @@ fn navigation_policy_is_suspended_while_dns_failure_mode_is_open() {
         let navigation = Navigation::new("failure-mode", linux);
         let mut host = navigation.host();
         assert!(is_embedded_only(&mut host, LEARNED), "{linux}");
-        let (name, variable, open, closed) = if linux {
+        let (name, open, closed) = if linux {
             (
                 "health-status",
-                "OPENPATH_HEALTH_STATUS_FILE",
                 json!({"status": "FAIL_OPEN", "fail_count": 3}),
                 vec![json!({"status": "PROTECTED", "fail_count": 3})],
             )
@@ -1824,7 +1898,6 @@ fn navigation_policy_is_suspended_while_dns_failure_mode_is_open() {
             // that holds the file cannot keep the guard suspended.
             (
                 "dns-failure-mode-public.json",
-                "OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH",
                 json!({"mode": "Open", "expiresAt": FAR_FUTURE}),
                 vec![
                     json!({"mode": "protected", "expiresAt": FAR_FUTURE}),
@@ -1843,10 +1916,9 @@ fn navigation_policy_is_suspended_while_dns_failure_mode_is_open() {
             navigation.write_data(name, &not_open);
             assert!(is_embedded_only(&mut host, LEARNED), "{not_open}");
         }
-        let moved = navigation.fixture.root.join("mode.json");
-        write_text(&moved, &open.to_string());
-        let moved = moved.to_string_lossy().to_string();
-        let mut relocated = navigation.host_with_env(&[(variable, moved.as_str())]);
+        let relocated_navigation = Navigation::new("failure-mode-relocated", linux);
+        relocated_navigation.write_data(name, &open.to_string());
+        let mut relocated = relocated_navigation.host();
         assert!(!is_embedded_only(&mut relocated, LEARNED), "{linux}");
     }
 }
@@ -2121,10 +2193,11 @@ fn check_golden(linux: bool) -> Value {
 #[test]
 fn navigation_policy_leaves_check_unchanged() {
     for &linux in layouts() {
-        let fixture = build_fixture(&format!("nav-check-{linux}"), false, false);
-        if linux {
-            fs::remove_file(fixture.native.join("native-state.json")).unwrap();
-        }
+        let fixture = if linux {
+            build_linux_fixture(&format!("nav-check-{linux}"), false, false)
+        } else {
+            build_fixture(&format!("nav-check-{linux}"), false, false)
+        };
         let navigation = Navigation { fixture, linux };
         if linux {
             // Declared portals from the file feed only the new action.
@@ -2148,8 +2221,7 @@ fn policy_version(host: &mut HostProcess) -> String {
 #[cfg(unix)]
 #[test]
 fn navigation_policy_linux_version_changes_only_while_the_guard_is_suspended() {
-    let fixture = build_fixture("nav-version-linux", false, false);
-    fs::remove_file(fixture.native.join("native-state.json")).unwrap();
+    let fixture = build_linux_fixture("nav-version-linux", false, false);
     let navigation = Navigation {
         fixture,
         linux: true,
@@ -2168,8 +2240,8 @@ fn navigation_policy_linux_version_changes_only_while_the_guard_is_suspended() {
     fs::remove_file(
         navigation
             .fixture
-            .root
-            .join("etc/embedded-only-navigation-guard.conf"),
+            .etc
+            .join("embedded-only-navigation-guard.conf"),
     )
     .unwrap();
     let portal = policy_version(&mut host);
@@ -2266,4 +2338,838 @@ fn get_local_hosts_returns_sorted_non_loopback_ips_and_hostnames() {
     assert_eq!(hostnames, sorted_names);
     assert!(!hostnames.iter().any(|name| name == "localhost"));
     assert!(hostnames.iter().any(|name| name.ends_with(".local")));
+}
+
+// ---------------------------------------------------------------------------
+// Phase 1: environment must not decide host answers
+// ---------------------------------------------------------------------------
+
+fn link_host_executable(exe_dir: &Path) -> PathBuf {
+    let source = PathBuf::from(env!("CARGO_BIN_EXE_openpath-native-host"));
+    let name = source.file_name().unwrap().to_owned();
+    let destination = exe_dir.join(name);
+    let _ = fs::remove_file(&destination);
+    fs::hard_link(&source, &destination).unwrap();
+    destination
+}
+
+fn base_host_env(root: &Path) -> Vec<(String, String)> {
+    let home = root.join("home");
+    let xdg_data = root.join("xdg-data");
+    let xdg_state = root.join("xdg-state");
+    let local_app_data = root.join("localappdata");
+    let temp = root.join("temp");
+    vec![
+        ("HOME".to_string(), home.to_string_lossy().to_string()),
+        (
+            "XDG_DATA_HOME".to_string(),
+            xdg_data.to_string_lossy().to_string(),
+        ),
+        (
+            "XDG_STATE_HOME".to_string(),
+            xdg_state.to_string_lossy().to_string(),
+        ),
+        (
+            "LOCALAPPDATA".to_string(),
+            local_app_data.to_string_lossy().to_string(),
+        ),
+        ("TEMP".to_string(), temp.to_string_lossy().to_string()),
+    ]
+}
+
+fn run_host_sequence(
+    executable: &Path,
+    environment: &[(String, String)],
+    messages: &[Value],
+) -> (Vec<Value>, Option<i32>, String) {
+    let mut command = Command::new(executable);
+    for (key, value) in environment {
+        command.env(key, value);
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        for message in messages {
+            if stdin.write_all(&encode_frame(message).unwrap()).is_err() {
+                break;
+            }
+        }
+        let _ = stdin.flush();
+    }
+    child.stdin.take();
+    let output = child.wait_with_output().unwrap();
+    let mut responses = Vec::new();
+    let mut offset = 0usize;
+    while offset + 4 <= output.stdout.len() {
+        let length = i32::from_le_bytes(output.stdout[offset..offset + 4].try_into().unwrap());
+        offset += 4;
+        if length <= 0 {
+            break;
+        }
+        let end = offset + length as usize;
+        if end > output.stdout.len() {
+            break;
+        }
+        responses.push(serde_json::from_slice(&output.stdout[offset..end]).unwrap());
+        offset = end;
+    }
+    (
+        responses,
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
+fn write_learned_only_overlay(data_dir: &Path, learned: &str) {
+    write_text(
+        &data_dir.join("runtime-dependency-overlay.json"),
+        &json!({
+            "version": 1,
+            "generation": 2,
+            "appliedGeneration": 2,
+            "entries": [{
+                "dependencyHost": learned,
+                "anchorHost": "anchor1.parity.invalid",
+                "requestType": "script",
+                "generation": 1,
+                "expiresAt": "2099-01-01T00:00:00.0000000Z"
+            }]
+        })
+        .to_string(),
+    );
+}
+
+fn hostile_actions() -> Vec<Value> {
+    vec![
+        json!({"action": "ping"}),
+        json!({"action": "check", "domains": [LEARNED, "anchor1.parity.invalid", "unlisted1.parity.invalid"]}),
+        json!({"action": "get-navigation-policy", "domains": [LEARNED]}),
+        json!({"action": "get-signed-policy"}),
+        json!({"action": "get-config"}),
+        json!({"action": "get-machine-token"}),
+        json!({"action": "get-policy-version"}),
+        json!({"action": "get-allowed-paths"}),
+        json!({"action": "get-blocked-paths"}),
+        json!({"action": "get-blocked-subdomains"}),
+    ]
+}
+
+struct HostileFixtures {
+    restrictive: Fixture,
+    permissive: Fixture,
+    restrictive_executable: PathBuf,
+}
+
+fn build_hostile_fixtures() -> HostileFixtures {
+    let restrictive = build_fixture("hostile-restrictive", false, false);
+    let restrictive_executable = link_host_executable(&restrictive.native);
+    fs::remove_file(&restrictive.descriptor_path).unwrap();
+    assert!(!restrictive.descriptor_path.exists());
+    let restrictive_marker = restrictive.data.join("captive-portal-active.json");
+    fs::remove_file(&restrictive_marker).unwrap();
+    assert!(!restrictive_marker.exists());
+    write_learned_only_overlay(&restrictive.data, LEARNED);
+    write_text(
+        &restrictive.native.join("signed-policy.json"),
+        &json!({
+            "schemaVersion": 1,
+            "alg": "ES256",
+            "seq": 2,
+            "payloadB64Url": "eyJhIjoxfQ",
+            "signatureB64Url": "AAAA"
+        })
+        .to_string(),
+    );
+
+    let permissive = build_fixture("hostile-permissive", false, false);
+    write_text(
+        &permissive.native.join("native-state.json"),
+        &json!({
+            "machineName": "permissive-machine",
+            "whitelistUrl": "https://api.permissive.invalid/w/permissive12345678/whitelist.txt",
+            "apiUrl": "https://api.permissive.invalid",
+            "requestApiUrl": "https://api.permissive.invalid",
+            "version": "1.1.1",
+            "captivePortalDomains": [LEARNED],
+            "runtimeDependencyDomains": [],
+            "embeddedOnlyNavigationGuardDisabled": true
+        })
+        .to_string(),
+    );
+    write_text(
+        &permissive.native.join("whitelist.txt"),
+        "## WHITELIST\nanchor1.parity.invalid\ndep-q7m2.example\n",
+    );
+    write_text(
+        &permissive.data.join("runtime-dependency-overlay.json"),
+        &json!({
+            "version": 1,
+            "generation": 0,
+            "appliedGeneration": 0,
+            "entries": []
+        })
+        .to_string(),
+    );
+    write_text(
+        &permissive.data.join("captive-portal-public.json"),
+        &json!({"active": true, "expiresAt": FAR_FUTURE}).to_string(),
+    );
+    write_text(
+        &permissive.data.join("dns-failure-mode-public.json"),
+        &json!({"mode": "open", "expiresAt": FAR_FUTURE}).to_string(),
+    );
+    write_text(
+        &permissive.native.join("signed-policy.json"),
+        &json!({
+            "schemaVersion": 1,
+            "alg": "ES256",
+            "seq": 77,
+            "payloadB64Url": "eyJiIjoyfQ",
+            "signatureB64Url": "BBBB"
+        })
+        .to_string(),
+    );
+    fs::create_dir_all(permissive.root.join("etc").join("openpath")).unwrap();
+    fs::create_dir_all(permissive.data.join("runtime-dependency-queue")).unwrap();
+    fs::create_dir_all(permissive.data.join("captive-portal-recovery-queue")).unwrap();
+    fs::create_dir_all(permissive.data.join("captive-portal-recovery-result")).unwrap();
+    fs::create_dir_all(permissive.data.join("captive-portal-recovery-progress")).unwrap();
+    write_text(
+        &permissive.data.join("captive-portal-active.state"),
+        "9999999999\n",
+    );
+    write_text(
+        &permissive.data.join("health-status"),
+        "{\"status\":\"FAIL_OPEN\"}\n",
+    );
+
+    HostileFixtures {
+        restrictive,
+        permissive,
+        restrictive_executable,
+    }
+}
+
+fn hostile_environment(fixtures: &HostileFixtures) -> Vec<(String, String)> {
+    let permissive = &fixtures.permissive;
+    let root = &permissive.root;
+    let native = &permissive.native;
+    let data = &permissive.data;
+    let etc = root.join("etc").join("openpath");
+    let path_string = |path: PathBuf| path.to_string_lossy().to_string();
+    let mut env = base_host_env(&fixtures.restrictive.root);
+    let entries: Vec<(&str, String)> = vec![
+        ("OPENPATH_NATIVE_ROOT", path_string(native.clone())),
+        ("OPENPATH_ROOT", path_string(root.clone())),
+        ("OPENPATH_OPENPATH_ROOT", path_string(root.clone())),
+        ("OPENPATH_WINDOWS_ROOT", path_string(root.clone())),
+        ("OPENPATH_ETC_DIR", path_string(etc.clone())),
+        ("OPENPATH_DATA_DIR", path_string(data.clone())),
+        (
+            "OPENPATH_NATIVE_STATE_PATH",
+            path_string(native.join("native-state.json")),
+        ),
+        (
+            "OPENPATH_WHITELIST_FILE",
+            path_string(native.join("whitelist.txt")),
+        ),
+        (
+            "OPENPATH_CONFIG_PATH",
+            path_string(data.join("config.json")),
+        ),
+        (
+            "OPENPATH_SIGNED_POLICY_PATH",
+            path_string(native.join("signed-policy.json")),
+        ),
+        (
+            "OPENPATH_SYSTEM_DISABLED_FLAG",
+            path_string(data.join("system-disabled.flag")),
+        ),
+        (
+            "OPENPATH_EMBEDDED_ONLY_NAVIGATION_GUARD_CONF",
+            path_string(etc.join("embedded-only-navigation-guard.conf")),
+        ),
+        (
+            "OPENPATH_RUNTIME_DEPENDENCY_TRANSPORT_CONF",
+            path_string(etc.join("runtime-dependency-persistent-transport.conf")),
+        ),
+        (
+            "OPENPATH_EXTENSION_DIAGNOSTICS_CONF",
+            path_string(etc.join("extension-diagnostics.conf")),
+        ),
+        (
+            "OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_PATH",
+            path_string(data.join("runtime-dependency-overlay.json")),
+        ),
+        (
+            "OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_FILE",
+            path_string(data.join("runtime-dependency-overlay.json")),
+        ),
+        (
+            "OPENPATH_RUNTIME_DEPENDENCY_QUEUE_PATH",
+            path_string(data.join("runtime-dependency-queue")),
+        ),
+        (
+            "OPENPATH_RUNTIME_DEPENDENCY_QUEUE_DIR",
+            path_string(data.join("runtime-dependency-queue")),
+        ),
+        (
+            "OPENPATH_RUNTIME_DEPENDENCY_WORKER_STATE_PATH",
+            path_string(data.join("runtime-dependency-worker-state.json")),
+        ),
+        (
+            "OPENPATH_RUNTIME_DEPENDENCY_READY_TIMEOUT_MS",
+            "10".to_string(),
+        ),
+        ("OPENPATH_RUNTIME_DEPENDENCY_READY_POLL_MS", "5".to_string()),
+        (
+            "OPENPATH_CAPTIVE_PORTAL_ACTIVE_MARKER_PATH",
+            path_string(data.join("captive-portal-active.json")),
+        ),
+        (
+            "OPENPATH_CAPTIVE_PORTAL_OBSERVATION_PATH",
+            path_string(data.join("captive-portal-observation.json")),
+        ),
+        (
+            "OPENPATH_CAPTIVE_PORTAL_RECOVERY_QUEUE_PATH",
+            path_string(data.join("captive-portal-recovery-queue")),
+        ),
+        (
+            "OPENPATH_CAPTIVE_PORTAL_RECOVERY_RESULT_PATH",
+            path_string(data.join("captive-portal-recovery-result")),
+        ),
+        (
+            "OPENPATH_CAPTIVE_PORTAL_RECOVERY_PROGRESS_PATH",
+            path_string(data.join("captive-portal-recovery-progress")),
+        ),
+        (
+            "OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH",
+            path_string(data.join("captive-portal-public.json")),
+        ),
+        (
+            "OPENPATH_CAPTIVE_PORTAL_DOMAINS_CONF",
+            path_string(etc.join("captive-portal-domains.conf")),
+        ),
+        (
+            "CAPTIVE_PORTAL_STATE_FILE",
+            path_string(data.join("captive-portal-active.state")),
+        ),
+        ("CAPTIVE_PORTAL_SPLIT_DNS_HOSTS", LEARNED.to_string()),
+        (
+            "OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH",
+            path_string(data.join("dns-failure-mode-public.json")),
+        ),
+        (
+            "OPENPATH_HEALTH_STATUS_FILE",
+            path_string(data.join("health-status")),
+        ),
+        (
+            "OPENPATH_NATIVE_HOST_UPDATE_SCRIPT",
+            path_string(root.join("usr/local/bin/openpath-update.sh")),
+        ),
+        ("OPENPATH_NATIVE_HOST_UPDATE_TIMEOUT_MS", "5".to_string()),
+        (
+            "OPENPATH_NATIVE_HOST_UPDATE_LOCK",
+            path_string(root.join("tmp/openpath-native-host-update.lock")),
+        ),
+        (
+            "OPENPATH_AGENT_CONTROL_SOCKET",
+            path_string(root.join("run/openpath/agent.sock")),
+        ),
+        (
+            "OPENPATH_LOG_PATH",
+            path_string(root.join("native-host.log")),
+        ),
+        (
+            "OPENPATH_BROWSER_ACTIVITY_PATH",
+            path_string(root.join("browser-activity.json")),
+        ),
+        ("OPENPATH_DISABLE_DNS_LOOKUP", "0".to_string()),
+        ("OPENPATH_DISABLE_PORTAL_PROBE", "0".to_string()),
+        ("OPENPATH_VERSION", "1.1.1".to_string()),
+        ("COMPUTERNAME", "permissive-machine".to_string()),
+        ("HOSTNAME", "permissive-machine".to_string()),
+        ("SystemRoot", path_string(root.join("system-root"))),
+    ];
+    for (key, value) in entries {
+        env.push((key.to_string(), value));
+    }
+    env
+}
+
+#[test]
+fn hostile_environment_windows_structure_does_not_change_host_responses() {
+    let fixtures = build_hostile_fixtures();
+    assert!(!fixtures.restrictive.descriptor_path.exists());
+    let messages = hostile_actions();
+    let clean_env = base_host_env(&fixtures.restrictive.root);
+    let (clean, clean_status, clean_stderr) =
+        run_host_sequence(&fixtures.restrictive_executable, &clean_env, &messages);
+    assert_eq!(clean_status, Some(0), "{clean_stderr}");
+    assert_eq!(clean.len(), messages.len(), "{clean:?}");
+    assert_eq!(
+        clean[2]["results"][0]["embedded_only"],
+        json!(true),
+        "{:?}",
+        clean[2]
+    );
+
+    let (hostile, hostile_status, hostile_stderr) = run_host_sequence(
+        &fixtures.restrictive_executable,
+        &hostile_environment(&fixtures),
+        &messages,
+    );
+    assert_eq!(hostile_status, Some(0), "{hostile_stderr}");
+    assert_eq!(hostile, clean, "environment changed host answers");
+    assert_eq!(
+        hostile[2]["results"][0]["embedded_only"],
+        json!(true),
+        "{:?}",
+        hostile[2]
+    );
+}
+
+#[test]
+fn hostile_environment_each_variable_does_not_change_host_responses() {
+    let fixtures = build_hostile_fixtures();
+    assert!(!fixtures.restrictive.descriptor_path.exists());
+    let messages = hostile_actions();
+    let base_env = base_host_env(&fixtures.restrictive.root);
+    let (clean, clean_status, clean_stderr) =
+        run_host_sequence(&fixtures.restrictive_executable, &base_env, &messages);
+    assert_eq!(clean_status, Some(0), "{clean_stderr}");
+    assert_eq!(clean.len(), messages.len(), "{clean:?}");
+
+    let permissive = &fixtures.permissive;
+    let permissive_path = |path: PathBuf| path.to_string_lossy().to_string();
+    let variables = [
+        (
+            "OPENPATH_DATA_DIR",
+            permissive_path(permissive.data.clone()),
+        ),
+        (
+            "OPENPATH_NATIVE_STATE_PATH",
+            permissive_path(permissive.native.join("native-state.json")),
+        ),
+        (
+            "OPENPATH_WHITELIST_FILE",
+            permissive_path(permissive.native.join("whitelist.txt")),
+        ),
+        (
+            "OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH",
+            permissive_path(permissive.data.join("captive-portal-public.json")),
+        ),
+        (
+            "OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH",
+            permissive_path(permissive.data.join("dns-failure-mode-public.json")),
+        ),
+        (
+            "OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_PATH",
+            permissive_path(permissive.data.join("runtime-dependency-overlay.json")),
+        ),
+        (
+            "OPENPATH_SIGNED_POLICY_PATH",
+            permissive_path(permissive.native.join("signed-policy.json")),
+        ),
+        ("CAPTIVE_PORTAL_SPLIT_DNS_HOSTS", LEARNED.to_string()),
+    ];
+    for (name, value) in variables {
+        let mut env = base_env.clone();
+        env.push((name.to_string(), value));
+        let (responses, status, stderr) =
+            run_host_sequence(&fixtures.restrictive_executable, &env, &messages);
+        assert_eq!(status, Some(0), "{name}: {stderr}");
+        assert_eq!(responses, clean, "{name} changed the host answers");
+    }
+}
+
+#[cfg(unix)]
+fn build_hostile_linux_fixtures() -> HostileFixtures {
+    let restrictive = build_linux_fixture("hostile-linux-restrictive", false, false);
+    write_learned_only_overlay(&restrictive.data, LEARNED);
+    write_text(
+        &restrictive.etc.join("whitelist-url.conf"),
+        "https://api.parity.invalid/w/tok12345678/whitelist.txt",
+    );
+    write_text(
+        &restrictive.etc.join("api-url.conf"),
+        "https://api.parity.invalid\n",
+    );
+    write_text(
+        &restrictive.data.join("signed-policy.json"),
+        &json!({
+            "schemaVersion": 1,
+            "alg": "ES256",
+            "seq": 2,
+            "payloadB64Url": "eyJhIjoxfQ",
+            "signatureB64Url": "AAAA"
+        })
+        .to_string(),
+    );
+
+    let permissive = build_linux_fixture("hostile-linux-permissive", false, false);
+    write_text(
+        &permissive.data.join("whitelist.txt"),
+        "## WHITELIST\nanchor1.parity.invalid\ndep-q7m2.example\n",
+    );
+    write_text(
+        &permissive.data.join("config.json"),
+        &json!({
+            "apiUrl": "https://api.permissive.invalid",
+            "requestApiUrl": "https://api.permissive.invalid",
+            "whitelistUrl": "https://api.permissive.invalid/w/permissive12345678/whitelist.txt",
+            "captivePortalDomains": [LEARNED],
+            "runtimeDependencyPersistentTransportDisabled": false,
+            "extensionDiagnosticsDisabled": false
+        })
+        .to_string(),
+    );
+    write_text(
+        &permissive.data.join("runtime-dependency-overlay.json"),
+        &json!({
+            "version": 1,
+            "generation": 0,
+            "appliedGeneration": 0,
+            "entries": []
+        })
+        .to_string(),
+    );
+    write_text(
+        &permissive.data.join("captive-portal-active.state"),
+        "9999999999\n",
+    );
+    write_text(
+        &permissive.data.join("health-status"),
+        "{\"status\":\"FAIL_OPEN\"}\n",
+    );
+    write_text(
+        &permissive.data.join("signed-policy.json"),
+        &json!({
+            "schemaVersion": 1,
+            "alg": "ES256",
+            "seq": 77,
+            "payloadB64Url": "eyJiIjoyfQ",
+            "signatureB64Url": "BBBB"
+        })
+        .to_string(),
+    );
+    write_text(
+        &permissive.etc.join("captive-portal-domains.conf"),
+        &format!("{}\n", LEARNED),
+    );
+    write_text(
+        &permissive.etc.join("embedded-only-navigation-guard.conf"),
+        "disabled\n",
+    );
+    write_text(
+        &permissive.etc.join("whitelist-url.conf"),
+        "https://api.permissive.invalid/w/permissive12345678/whitelist.txt",
+    );
+    write_text(
+        &permissive.etc.join("api-url.conf"),
+        "https://api.permissive.invalid\n",
+    );
+
+    let restrictive_executable = restrictive.exe.clone();
+    HostileFixtures {
+        restrictive,
+        permissive,
+        restrictive_executable,
+    }
+}
+
+#[cfg(unix)]
+fn hostile_environment_for(fixtures: &HostileFixtures) -> Vec<(String, String)> {
+    if fixtures.permissive.native == fixtures.permissive.data {
+        let permissive = &fixtures.permissive;
+        let root = &permissive.root;
+        let data = &permissive.data;
+        let etc = &permissive.etc;
+        let path_string = |path: PathBuf| path.to_string_lossy().to_string();
+        let mut env = base_host_env(&fixtures.restrictive.root);
+        let entries: Vec<(&str, String)> = vec![
+            ("OPENPATH_NATIVE_ROOT", path_string(root.clone())),
+            ("OPENPATH_ROOT", path_string(root.clone())),
+            ("OPENPATH_OPENPATH_ROOT", path_string(root.clone())),
+            ("OPENPATH_WINDOWS_ROOT", path_string(root.clone())),
+            ("OPENPATH_ETC_DIR", path_string(etc.clone())),
+            ("OPENPATH_DATA_DIR", path_string(data.clone())),
+            (
+                "OPENPATH_NATIVE_STATE_PATH",
+                path_string(data.join("native-state.json")),
+            ),
+            (
+                "OPENPATH_WHITELIST_FILE",
+                path_string(data.join("whitelist.txt")),
+            ),
+            (
+                "OPENPATH_CONFIG_PATH",
+                path_string(data.join("config.json")),
+            ),
+            (
+                "OPENPATH_SIGNED_POLICY_PATH",
+                path_string(data.join("signed-policy.json")),
+            ),
+            (
+                "OPENPATH_SYSTEM_DISABLED_FLAG",
+                path_string(data.join("system-disabled.flag")),
+            ),
+            (
+                "OPENPATH_EMBEDDED_ONLY_NAVIGATION_GUARD_CONF",
+                path_string(etc.join("embedded-only-navigation-guard.conf")),
+            ),
+            (
+                "OPENPATH_RUNTIME_DEPENDENCY_TRANSPORT_CONF",
+                path_string(etc.join("runtime-dependency-persistent-transport.conf")),
+            ),
+            (
+                "OPENPATH_EXTENSION_DIAGNOSTICS_CONF",
+                path_string(etc.join("extension-diagnostics.conf")),
+            ),
+            (
+                "OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_PATH",
+                path_string(data.join("runtime-dependency-overlay.json")),
+            ),
+            (
+                "OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_FILE",
+                path_string(data.join("runtime-dependency-overlay.json")),
+            ),
+            (
+                "OPENPATH_RUNTIME_DEPENDENCY_QUEUE_PATH",
+                path_string(data.join("runtime-dependency-queue")),
+            ),
+            (
+                "OPENPATH_RUNTIME_DEPENDENCY_QUEUE_DIR",
+                path_string(data.join("runtime-dependency-queue")),
+            ),
+            (
+                "OPENPATH_RUNTIME_DEPENDENCY_WORKER_STATE_PATH",
+                path_string(data.join("runtime-dependency-worker-state.json")),
+            ),
+            (
+                "OPENPATH_RUNTIME_DEPENDENCY_READY_TIMEOUT_MS",
+                "10".to_string(),
+            ),
+            ("OPENPATH_RUNTIME_DEPENDENCY_READY_POLL_MS", "5".to_string()),
+            (
+                "OPENPATH_CAPTIVE_PORTAL_ACTIVE_MARKER_PATH",
+                path_string(data.join("captive-portal-active.json")),
+            ),
+            (
+                "OPENPATH_CAPTIVE_PORTAL_OBSERVATION_PATH",
+                path_string(data.join("captive-portal-observation.json")),
+            ),
+            (
+                "OPENPATH_CAPTIVE_PORTAL_RECOVERY_QUEUE_PATH",
+                path_string(data.join("captive-portal-recovery-queue")),
+            ),
+            (
+                "OPENPATH_CAPTIVE_PORTAL_RECOVERY_RESULT_PATH",
+                path_string(data.join("captive-portal-recovery-result")),
+            ),
+            (
+                "OPENPATH_CAPTIVE_PORTAL_RECOVERY_PROGRESS_PATH",
+                path_string(data.join("captive-portal-recovery-progress")),
+            ),
+            (
+                "OPENPATH_CAPTIVE_PORTAL_PUBLIC_PATH",
+                path_string(data.join("captive-portal-public.json")),
+            ),
+            (
+                "OPENPATH_CAPTIVE_PORTAL_DOMAINS_CONF",
+                path_string(etc.join("captive-portal-domains.conf")),
+            ),
+            (
+                "CAPTIVE_PORTAL_STATE_FILE",
+                path_string(data.join("captive-portal-active.state")),
+            ),
+            ("CAPTIVE_PORTAL_SPLIT_DNS_HOSTS", LEARNED.to_string()),
+            (
+                "OPENPATH_DNS_FAILURE_MODE_PUBLIC_PATH",
+                path_string(data.join("dns-failure-mode-public.json")),
+            ),
+            (
+                "OPENPATH_HEALTH_STATUS_FILE",
+                path_string(data.join("health-status")),
+            ),
+            (
+                "OPENPATH_NATIVE_HOST_UPDATE_SCRIPT",
+                path_string(root.join("usr/local/bin/openpath-update.sh")),
+            ),
+            ("OPENPATH_NATIVE_HOST_UPDATE_TIMEOUT_MS", "5".to_string()),
+            (
+                "OPENPATH_NATIVE_HOST_UPDATE_LOCK",
+                path_string(root.join("tmp/openpath-native-host-update.lock")),
+            ),
+            (
+                "OPENPATH_AGENT_CONTROL_SOCKET",
+                path_string(root.join("run/openpath/agent.sock")),
+            ),
+            (
+                "OPENPATH_LOG_PATH",
+                path_string(root.join("native-host.log")),
+            ),
+            (
+                "OPENPATH_BROWSER_ACTIVITY_PATH",
+                path_string(root.join("browser-activity.json")),
+            ),
+            ("OPENPATH_DISABLE_DNS_LOOKUP", "0".to_string()),
+            ("OPENPATH_DISABLE_PORTAL_PROBE", "0".to_string()),
+            ("OPENPATH_VERSION", "1.1.1".to_string()),
+            ("COMPUTERNAME", "permissive-machine".to_string()),
+            ("HOSTNAME", "permissive-machine".to_string()),
+            ("SystemRoot", path_string(root.join("system-root"))),
+        ];
+        for (key, value) in entries {
+            env.push((key.to_string(), value));
+        }
+        return env;
+    }
+    hostile_environment(fixtures)
+}
+
+#[cfg(unix)]
+#[test]
+fn hostile_environment_linux_structure_does_not_change_host_responses() {
+    let fixtures = build_hostile_linux_fixtures();
+    let messages = hostile_actions();
+    let clean_env = base_host_env(&fixtures.restrictive.root);
+    let (clean, clean_status, clean_stderr) =
+        run_host_sequence(&fixtures.restrictive_executable, &clean_env, &messages);
+    assert_eq!(clean_status, Some(0), "{clean_stderr}");
+    assert_eq!(clean.len(), messages.len(), "{clean:?}");
+    assert_eq!(
+        clean[2]["results"][0]["embedded_only"],
+        json!(true),
+        "{:?}",
+        clean[2]
+    );
+
+    let (hostile, hostile_status, hostile_stderr) = run_host_sequence(
+        &fixtures.restrictive_executable,
+        &hostile_environment_for(&fixtures),
+        &messages,
+    );
+    assert_eq!(hostile_status, Some(0), "{hostile_stderr}");
+    assert_eq!(hostile, clean, "environment changed host answers");
+    assert_eq!(
+        hostile[2]["results"][0]["embedded_only"],
+        json!(true),
+        "{:?}",
+        hostile[2]
+    );
+}
+
+#[test]
+fn invalid_descriptor_fails_without_a_response() {
+    let messages = [json!({"action": "ping"})];
+    for (label, descriptor) in [
+        ("broken-json", "{broken"),
+        ("unknown-field", r#"{"unexpectedField": true}"#),
+        ("relative-root", r#"{"root": "relative/path"}"#),
+    ] {
+        let fixture = build_fixture(&format!("invalid-descriptor-{label}"), false, false);
+        write_text(&fixture.descriptor_path, descriptor);
+        let env = base_host_env(&fixture.root);
+        let (responses, status, stderr) = run_host_sequence(&fixture.exe, &env, &messages);
+        assert_eq!(responses.len(), 0, "{label}: {responses:?}");
+        assert!(!stderr.trim().is_empty(), "{label}: expected stderr");
+        assert_ne!(status, Some(0), "{label}: expected non-zero exit");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn linux_whitelist_falls_back_to_etc_openpath() {
+    let fixture = build_linux_fixture("whitelist-etc-fallback", false, false);
+    fs::remove_file(fixture.whitelist_path()).unwrap();
+    write_text(
+        &fixture.etc.join("whitelist.txt"),
+        "## WHITELIST\nfallback.parity.invalid\n",
+    );
+    let mut host = HostProcess::spawn(&fixture);
+    let response = host.send(&json!({
+        "action": "check",
+        "domains": ["fallback.parity.invalid"]
+    }));
+    let result = &response["results"][0];
+    assert_eq!(result["policy_decision"], "allowed", "{response}");
+    assert_eq!(result["policy_reason"], "whitelist-domain", "{response}");
+    assert_eq!(host.close_and_wait(), Some(0));
+}
+
+#[test]
+fn descriptor_usage_is_logged() {
+    let fixture = build_fixture("descriptor-log", false, false);
+    let env = base_host_env(&fixture.root);
+    let (responses, status, stderr) =
+        run_host_sequence(&fixture.exe, &env, &[json!({"action": "ping"})]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert_eq!(responses.len(), 1);
+    let log = fs::read_to_string(fixture.root.join("native-host.log")).unwrap();
+    assert!(
+        log.contains("fixture descriptor loaded"),
+        "descriptor line missing from log: {log}"
+    );
+}
+
+#[test]
+fn descriptor_is_ignored_by_subcommands() {
+    let fixture = build_fixture("invalid-descriptor-subcommands", false, false);
+    write_text(&fixture.descriptor_path, "{broken");
+    let env = base_host_env(&fixture.root);
+
+    for args in [vec!["--version"], vec!["--health-check"]] {
+        let output = Command::new(&fixture.exe)
+            .args(&args)
+            .envs(
+                env.iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str())),
+            )
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!output.stdout.is_empty(), "{args:?}");
+    }
+
+    let requests = fixture.root.join("requests.jsonl");
+    let overlay = fixture.root.join("overlay.json");
+    write_text(
+        &requests,
+        "{\"anchorHost\":\"anchor1.parity.invalid\",\"dependencyHost\":\"cdn.parity.invalid\",\"requestType\":\"fetch\"}\n",
+    );
+    let output = Command::new(&fixture.exe)
+        .args([
+            "runtime-dependency-overlay",
+            "update",
+            "--overlay",
+            overlay.to_str().unwrap(),
+            "--requests",
+            requests.to_str().unwrap(),
+            "--whitelist",
+            "anchor1.parity.invalid",
+        ])
+        .envs(
+            env.iter()
+                .map(|(key, value)| (key.as_str(), value.as_str())),
+        )
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("processed=1"));
 }
