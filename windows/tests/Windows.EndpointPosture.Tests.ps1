@@ -498,10 +498,10 @@ Describe 'Invoke-OpenPathOpenClassroomPostureRepair' {
                     Findings          = @()
                 }
             }
-            $findings = if ($script:classroomDisabled -and -not $script:portalActive -and $script:protectionLive) {
+            $findings = @(if ($script:classroomDisabled -and -not $script:portalActive -and $script:protectionLive) {
                 @('open_classroom_firewall_active')
             }
-            else { @() }
+            else { @() })
             [pscustomobject]@{
                 ClassroomDisabled = $script:classroomDisabled
                 PortalModeActive  = $script:portalActive

@@ -2,9 +2,9 @@ Set-StrictMode -Version Latest
 
 Describe 'Installer configuration runtime safety' {
     BeforeAll {
-        . (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Config.ps1')
+        . (Join-Path $PSScriptRoot '..\lib\install\Installer.Config.ps1')
 
-        $installerScriptPath = Join-Path $PSScriptRoot '..' 'Install-OpenPath.ps1'
+        $installerScriptPath = Join-Path $PSScriptRoot '..\Install-OpenPath.ps1'
         $installerTokens = $null
         $installerParseErrors = $null
         $installerAst = [System.Management.Automation.Language.Parser]::ParseFile($installerScriptPath, [ref]$installerTokens, [ref]$installerParseErrors)
@@ -61,7 +61,7 @@ Describe 'Installer configuration runtime safety' {
     }
 
     It 'has one definition of each app-control parameter and key' {
-        $path = Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Config.ps1'
+        $path = Join-Path $PSScriptRoot '..\lib\install\Installer.Config.ps1'
         $content = Get-Content -LiteralPath $path -Raw
         ([regex]::Matches($content, '\[string\]\$AppControlProfile')).Count | Should -Be 1
         ([regex]::Matches($content, '\[object\]\$ApprovedApplicationCatalog')).Count | Should -Be 1

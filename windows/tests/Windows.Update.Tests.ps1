@@ -682,6 +682,7 @@
 
     Context "Whitelist download retry" {
         BeforeEach {
+            Add-Type -AssemblyName 'System.Net.Http'
             . (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "lib") "internal") "Update.Script.Apply.ps1")
             function Write-OpenPathLog { param([string]$Message, [string]$Level) }
 
@@ -1307,7 +1308,7 @@
                     -StaleFailsafeStatePath $script:stalePath -StaleWhitelistMaxAgeHours 24 -EnableStaleFailsafe $true `
                     -StaleFailsafeMinConsecutiveFailures 6 -DownloadFailureStatePath $script:failureStatePath -Now $t0
 
-                . (Join-Path $PSScriptRoot ".." "lib" "internal" "Update.Script.Apply.ps1")
+                . (Join-Path $PSScriptRoot "..\lib\internal\Update.Script.Apply.ps1")
 
                 Get-OpenPathWhitelistDownloadFailureState -StatePath $script:failureStatePath | Should -Not -BeNullOrEmpty
                 (Get-OpenPathWhitelistDownloadFailureState -StatePath $script:failureStatePath).ConsecutiveFailures | Should -Be 1

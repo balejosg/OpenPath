@@ -4,7 +4,7 @@ Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 
 Describe "Browser Module - Enforcement status" {
     It "Exports an operator-facing browser enforcement status helper" {
-        $browserModulePath = Join-Path $PSScriptRoot ".." "lib" "Browser.psm1"
+        $browserModulePath = Join-Path $PSScriptRoot "..\lib\Browser.psm1"
         $content = Get-Content $browserModulePath -Raw
 
         Assert-ContentContainsAll -Content $content -Needles @(
@@ -16,7 +16,7 @@ Describe "Browser Module - Enforcement status" {
     }
 
     It "Builds status from inventory, readiness, AppControl, and firewall helpers" {
-        $statusModulePath = Join-Path $PSScriptRoot ".." "lib" "Browser.EnforcementStatus.psm1"
+        $statusModulePath = Join-Path $PSScriptRoot "..\lib\Browser.EnforcementStatus.psm1"
         Test-Path $statusModulePath | Should -BeTrue
         $content = Get-Content $statusModulePath -Raw
 
@@ -44,7 +44,7 @@ Describe "Browser Module - Enforcement status" {
 
     Context "AppControl health arguments" {
         It "evaluates health for every configured approved browser" {
-            Import-Module (Join-Path $PSScriptRoot ".." "lib" "Browser.EnforcementStatus.psm1") -Force
+            Import-Module (Join-Path $PSScriptRoot "..\lib\Browser.EnforcementStatus.psm1") -Force
             InModuleScope Browser.EnforcementStatus {
                 Mock Get-OpenPathBrowserInventory { [pscustomobject]@{ ApprovedBrowsers = @(); UnmanagedBrowsers = @(); PortableBrowserRisks = @(); Ready = $true } }
                 Mock Get-OpenPathBrowserRequestReadiness { [pscustomobject]@{ Ready = $true } }
@@ -66,7 +66,7 @@ Describe "Browser Module - Enforcement status" {
             if (-not (Get-Command Get-LocalGroup -ErrorAction SilentlyContinue)) {
                 function global:Get-LocalGroup { param($Name) }
             }
-            Import-Module (Join-Path $PSScriptRoot ".." "lib" "Browser.EnforcementStatus.psm1") -Force
+            Import-Module (Join-Path $PSScriptRoot "..\lib\Browser.EnforcementStatus.psm1") -Force
         }
 
         It "runs one AppControl health observation per status" {

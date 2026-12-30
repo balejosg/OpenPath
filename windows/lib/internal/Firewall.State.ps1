@@ -235,10 +235,10 @@ function Get-FirewallStatus {
     #>
     $rules = Get-NetFirewallRule -DisplayName "$script:RulePrefix-*" -ErrorAction SilentlyContinue
     return [PSCustomObject]@{
-        TotalRules  = $rules.Count
-        EnabledRules = ($rules | Where-Object Enabled).Count
-        BlockRules  = ($rules | Where-Object { $_.Action -eq 'Block' }).Count
-        AllowRules  = ($rules | Where-Object { $_.Action -eq 'Allow' }).Count
+        TotalRules  = @($rules).Count
+        EnabledRules = @($rules | Where-Object { $_.Enabled -eq 'True' }).Count
+        BlockRules  = @($rules | Where-Object { $_.Action -eq 'Block' }).Count
+        AllowRules  = @($rules | Where-Object { $_.Action -eq 'Allow' }).Count
         Active      = (Test-FirewallActive)
     }
 }

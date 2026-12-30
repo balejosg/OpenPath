@@ -651,10 +651,21 @@ function Update-OpenPathRuntimeDependencyOverlay {
     }
     Write-OpenPathRuntimeDependencyRejectionLog -Rejections $invalidRequests.ToArray()
 
+    $indexedEntries = @(
+        for ($entryIndex = 0; $entryIndex -lt @($keptEntries).Count; $entryIndex++) {
+            $entry = $keptEntries[$entryIndex]
+            [PSCustomObject]@{
+                Entry    = $entry
+                SortKey  = if ($entry.PSObject.Properties['lastSeen']) { [string]$entry.lastSeen } else { '' }
+                Position = $entryIndex
+            }
+        }
+    )
     $boundedEntries = @(
-        $keptEntries |
-            Sort-Object @{ Expression = { if ($_.PSObject.Properties['lastSeen']) { [string]$_.lastSeen } else { '' } }; Descending = $true } |
-            Select-Object -First ([Math]::Max(1, $Capacity))
+        $indexedEntries |
+            Sort-Object @{ Expression = 'SortKey'; Descending = $true }, @{ Expression = 'Position'; Descending = $false } |
+            Select-Object -First ([Math]::Max(1, $Capacity)) |
+            ForEach-Object { $_.Entry }
     )
 
     return [PSCustomObject]@{

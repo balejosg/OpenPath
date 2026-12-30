@@ -2,8 +2,8 @@ Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
 
 Describe 'Installer Smart App Control phase (Phase 8e E1)' {
     BeforeAll {
-        . (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Progress.ps1')
-        . (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.SmartAppControl.ps1')
+        . (Join-Path $PSScriptRoot '..\lib\install\Installer.Progress.ps1')
+        . (Join-Path $PSScriptRoot '..\lib\install\Installer.SmartAppControl.ps1')
     }
 
     BeforeEach {
@@ -173,8 +173,8 @@ Describe 'Installer Smart App Control phase (Phase 8e E1)' {
 
     Context 'Installer wiring' {
         It 'Declares the phase in the plan and runs it right after preflight' {
-            $installerPath = Join-Path $PSScriptRoot '..' 'Install-OpenPath.ps1'
-            $planPath = Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Plan.ps1'
+            $installerPath = Join-Path $PSScriptRoot '..\Install-OpenPath.ps1'
+            $planPath = Join-Path $PSScriptRoot '..\lib\install\Installer.Plan.ps1'
             $installer = Get-Content -LiteralPath $installerPath -Raw
             $plan = Get-Content -LiteralPath $planPath -Raw
 
@@ -192,8 +192,8 @@ Describe 'Installer Smart App Control phase (Phase 8e E1)' {
         }
 
         It 'Persists the decision with the config and records it in the product log' {
-            $configHelper = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Config.ps1') -Raw
-            $installer = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'Install-OpenPath.ps1') -Raw
+            $configHelper = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\lib\install\Installer.Config.ps1') -Raw
+            $installer = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\Install-OpenPath.ps1') -Raw
             $configHelper | Should -Match 'smartAppControl'
             $installer | Should -Match '-SmartAppControl \$script:smartAppControlOutcome'
             $installer | Should -Match 'Write-OpenPathSmartAppControlDecision'
@@ -237,7 +237,7 @@ Describe 'Installer Smart App Control phase (Phase 8e E1)' {
             }
         }
         It 'Keeps the post-install SAC notice truthful, with evaluation and enforcement covered (Phase 8e E3)' {
-            $installer = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'Install-OpenPath.ps1') -Raw
+            $installer = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\Install-OpenPath.ps1') -Raw
             $installer | Should -Not -Match 'Phase 8\.1'
             $installer | Should -Match "sacState\.State -in @\('evaluation', 'enforcement'\)"
             $installer | Should -Match 'windows/DEPLOYMENT\.md'
@@ -249,7 +249,7 @@ Describe 'Installer Smart App Control phase (Phase 8e E1)' {
             # installer child started by the NSIS (reproduced on VM 111 with
             # cpuMs=0): CiTool blocks on an invalid stdin handle. The default
             # invoker redirects and closes stdin and bounds the wait.
-            $helper = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.SmartAppControl.ps1') -Raw
+            $helper = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\lib\install\Installer.SmartAppControl.ps1') -Raw
             $helper | Should -Match 'RedirectStandardInput = \$true'
             $helper | Should -Match 'StandardInput\.Close\(\)'
             $helper | Should -Match 'WaitForExit\(60000\)'

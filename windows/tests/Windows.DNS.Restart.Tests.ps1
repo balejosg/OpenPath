@@ -14,9 +14,9 @@ Describe "Acrylic restart serialization (Phase 8f F1-F4)" {
         if (-not (Get-Command -Name Set-Service -ErrorAction SilentlyContinue)) {
             function global:Set-Service { param([string]$Name, [string]$StartupType) }
         }
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Import-Module "$modulePath\DNS.psm1" -Force -Global -ErrorAction Stop
-        $script:RestartModulePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Restart.ps1"
+        $script:RestartModulePath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Restart.ps1"
     }
 
     Context "F2 decision" {

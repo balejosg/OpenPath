@@ -7,7 +7,7 @@ Import-Module "$modulePath\Browser.psm1" -Force -Global -ErrorAction Stop
 Describe "Browser Module - Native Host" {
     BeforeAll {
         $libPath = if ($PSVersionTable.PSVersion.Major -ge 6) {
-            Join-Path $PSScriptRoot ".." "lib"
+            Join-Path $PSScriptRoot "..\lib"
         }
         else {
             # Windows PowerShell 5.1 accepts only one child path.
@@ -2778,7 +2778,7 @@ Describe "Browser Module - Native Host" {
                         })
                     $poll.ready | Should -BeFalse
                 }
-                ($global:openPathCapturedNativeHostLogs | Where-Object { $_ -match 'action=check-local-runtime-dependency' }).Count | Should -Be 0
+                @(($global:openPathCapturedNativeHostLogs | Where-Object { $_ -match 'action=check-local-runtime-dependency' })).Count | Should -Be 0
 
                 @{
                     version = 1
@@ -2797,8 +2797,8 @@ Describe "Browser Module - Native Host" {
                         dependencyHost = 'cdn.example'
                     })
                 $ready.ready | Should -BeTrue
-                ($global:openPathCapturedNativeHostLogs | Where-Object { $_ -match 'runtime-dependency-ready-transition' }).Count | Should -Be 1
-                ($global:openPathCapturedNativeHostLogs | Where-Object { $_ -match 'action=check-local-runtime-dependency' }).Count | Should -Be 0
+                @(($global:openPathCapturedNativeHostLogs | Where-Object { $_ -match 'runtime-dependency-ready-transition' })).Count | Should -Be 1
+                @(($global:openPathCapturedNativeHostLogs | Where-Object { $_ -match 'action=check-local-runtime-dependency' })).Count | Should -Be 0
 
                 # The source contract keeps the main loop from logging every poll.
                 $hostScriptContent = Get-Content ((Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "scripts") "OpenPath-NativeHost.ps1")) -Raw
@@ -4417,5 +4417,49 @@ Describe 'Local hosts enumeration (#56)' {
         @($response.ips) | Should -Not -Contain '::'
         @($response.hostnames) | Should -Contain 'aula-pc09'
         @($response.hostnames) | Should -Contain 'aula-pc09.local'
+    }
+}
+
+Describe "Native host log rotation" {
+    It "rotates a full log over an existing .1 keeping the previous content" {
+        $nativeHostScriptPath = Join-Path (Join-Path (Join-Path $PSScriptRoot "..") "scripts") "OpenPath-NativeHost.ps1"
+        $tokens = $null
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($nativeHostScriptPath, [ref]$tokens, [ref]$parseErrors)
+        $parseErrors | Should -BeNullOrEmpty
+        $logFunction = $ast.FindAll({
+                param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Write-NativeHostLog'
+            }, $true) | Select-Object -First 1
+        $logFunction | Should -Not -BeNullOrEmpty
+
+        $root = Join-Path $TestDrive ('log-rotation-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        $logPath = Join-Path $root 'native-host.log'
+        $rotatedPath = "$logPath.1"
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        $largeContent = ('old-log-line' + [Environment]::NewLine) * 30000
+        [System.IO.File]::WriteAllText($logPath, $largeContent, $utf8NoBom)
+        [System.IO.File]::WriteAllText($rotatedPath, 'stale rotated content', $utf8NoBom)
+
+        $driverPath = Join-Path $root 'driver.ps1'
+        $escapedLogPath = $logPath.Replace("'", "''")
+        $driver = @"
+`$ErrorActionPreference = 'Stop'
+`$script:LogPath = '$escapedLogPath'
+`$script:LogMaxBytes = 262144
+`$script:NativeHostStartStopwatch = `$null
+`$script:NativeHostProcessStart = `$null
+$($logFunction.Extent.Text)
+Write-NativeHostLog -Message 'fresh line after rotation'
+"@
+        Set-Content -LiteralPath $driverPath -Value $driver -Encoding UTF8
+        & (Get-Process -Id $PID).Path -NoProfile -File $driverPath
+        $LASTEXITCODE | Should -Be 0
+
+        (Get-Item -LiteralPath $logPath).Length | Should -BeLessThan 262144
+        (Get-Content -LiteralPath $logPath -Raw) | Should -Match 'fresh line after rotation'
+        (Get-Content -LiteralPath $rotatedPath -Raw) | Should -Match 'old-log-line'
+        (Get-Content -LiteralPath $rotatedPath -Raw) | Should -Not -Match 'stale rotated content'
     }
 }

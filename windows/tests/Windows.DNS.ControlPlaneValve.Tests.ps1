@@ -2,7 +2,7 @@
 
 Describe "DNS control-plane valve" {
     BeforeAll {
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Import-Module "$modulePath\DNS.psm1" -Force -Global -ErrorAction Stop
 
         if (-not (Get-Command -Name Reset-WatchdogFailCount -ErrorAction SilentlyContinue)) {
@@ -20,7 +20,7 @@ Describe "DNS control-plane valve" {
         if (-not (Get-Command -Name Remove-OpenPathFirewall -ErrorAction SilentlyContinue)) {
             function global:Remove-OpenPathFirewall { return $true }
         }
-        . (Join-Path $PSScriptRoot ".." "lib" "internal" "Watchdog.Runtime.ps1")
+        . (Join-Path $PSScriptRoot "..\lib\internal\Watchdog.Runtime.ps1")
     }
 
     BeforeEach {
@@ -456,7 +456,7 @@ Describe "DNS control-plane valve" {
         }
 
         It "Wires the protected-mode restore into the exit path" {
-            $content = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.ControlPlaneValve.ps1") -Raw
+            $content = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\DNS.ControlPlaneValve.ps1") -Raw
             $content | Should -Match 'Common\\Restore-OpenPathProtectedMode -Config \$Config'
             $content | Should -Match 'ProtectedModeSuppressed'
         }
@@ -464,8 +464,8 @@ Describe "DNS control-plane valve" {
 
     Context "Watchdog script ordering" {
         It "Runs the failure-mode transitions before sending the report and cleans orphans before checks" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "scripts" "Test-DNSHealth.ps1"
-            $runtimePath = Join-Path $PSScriptRoot ".." "lib" "internal" "Watchdog.Runtime.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\scripts\Test-DNSHealth.ps1"
+            $runtimePath = Join-Path $PSScriptRoot "..\lib\internal\Watchdog.Runtime.ps1"
             $content = Get-Content $scriptPath -Raw
             $runtimeContent = Get-Content $runtimePath -Raw
 

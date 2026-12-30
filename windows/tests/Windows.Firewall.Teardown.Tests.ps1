@@ -2,7 +2,7 @@ Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 
 Describe "Firewall teardown leaf" {
     BeforeAll {
-        $script:LeafPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Firewall.Teardown.ps1"
+        $script:LeafPath = Join-Path $PSScriptRoot "..\lib\internal\Firewall.Teardown.ps1"
 
         $script:CreatedStubs = @()
         $stubs = @{
@@ -317,7 +317,7 @@ Describe "Firewall teardown leaf" {
 
     Context "Through the standalone uninstaller wrapper" {
         BeforeEach {
-            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OpenPathFirewallRules' }, $true) | Select-Object -First 1
             . ([scriptblock]::Create($fn.Extent.Text))

@@ -1,6 +1,6 @@
 Describe "Common Module - Mocked Tests" {
     BeforeAll {
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Import-Module "$modulePath\Common.psm1" -Force
         InModuleScope Common {
             if (-not (Get-Command -Name 'Update-AcrylicHost' -ErrorAction SilentlyContinue)) {
@@ -757,7 +757,7 @@ download.mozilla.org/firefox/releases
 
         It "References Get-NetRoute with '0.0.0.0/0' and maps to adapter InterfaceGuid for default-route ordering" {
             # Content pin: verify the implementation uses the required API surface.
-            $networkContent = Get-Content (Join-Path $PSScriptRoot '..' 'lib' 'internal' 'Common.Network.ps1') -Raw
+            $networkContent = Get-Content (Join-Path $PSScriptRoot '..\lib\internal\Common.Network.ps1') -Raw
             $networkContent | Should -Match "Get-NetRoute\s+-DestinationPrefix\s+'0\.0\.0\.0/0'"
             $networkContent | Should -Match 'Get-NetAdapter\s+-InterfaceIndex'
             $networkContent | Should -Match 'InterfaceGuid'

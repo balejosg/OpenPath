@@ -2,7 +2,7 @@ Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 
 Describe "Runtime dependency worker" {
     BeforeAll {
-        $repoLib = Join-Path $PSScriptRoot ".." "lib"
+        $repoLib = Join-Path $PSScriptRoot "..\lib"
         $internalLib = Join-Path $repoLib "internal"
 
         $previousOpenPathRoot = $script:OpenPathRoot
@@ -295,7 +295,7 @@ Describe "Runtime dependency worker" {
             # assert the source ordering instead: the in-flight heartbeat write must come
             # before the apply action call so the native host never sees a stale worker
             # while a batch is being applied.
-            $workerContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "RuntimeDependency.Worker.ps1") -Raw
+            $workerContent = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\RuntimeDependency.Worker.ps1") -Raw
             $heartbeatIndex = $workerContent.IndexOf("`$state['lastResult'] = 'applying'")
             $applyIndex = $workerContent.IndexOf('$applyResult = Invoke-OpenPathRuntimeDependencyWorkerApply')
             $heartbeatIndex | Should -BeGreaterThan 0
@@ -443,7 +443,7 @@ Describe "Runtime dependency worker" {
         }
 
         It "keeps the worker session prewarm in the startup script before the watch loop" {
-            $startupContent = Get-Content (Join-Path $PSScriptRoot ".." "scripts" "Start-RuntimeDependencyWorker.ps1") -Raw
+            $startupContent = Get-Content (Join-Path $PSScriptRoot "..\scripts\Start-RuntimeDependencyWorker.ps1") -Raw
             $prewarmIndex = $startupContent.IndexOf('Invoke-OpenPathRuntimeDependencyWorkerPrewarm')
             $loopIndex = $startupContent.IndexOf('Start-OpenPathRuntimeDependencyWorker -OpenPathRoot')
             $prewarmIndex | Should -BeGreaterThan 0
@@ -453,7 +453,7 @@ Describe "Runtime dependency worker" {
 
     Context "Task registration and packaging" {
         It "declares the worker task in the scheduled task catalog" {
-            $catalogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "ScheduledTaskCatalog.ps1"
+            $catalogPath = Join-Path $PSScriptRoot "..\lib\internal\ScheduledTaskCatalog.ps1"
             . $catalogPath
             $catalog = Get-OpenPathScheduledTaskCatalog
 
@@ -464,8 +464,8 @@ Describe "Runtime dependency worker" {
         }
 
         It "builds a startup, auto-restart, single-instance, unlimited worker task definition" {
-            $catalogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "ScheduledTaskCatalog.ps1"
-            $helperPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Services.TaskBuilders.ps1"
+            $catalogPath = Join-Path $PSScriptRoot "..\lib\internal\ScheduledTaskCatalog.ps1"
+            $helperPath = Join-Path $PSScriptRoot "..\lib\internal\Services.TaskBuilders.ps1"
             . $catalogPath
             . $helperPath
 
@@ -503,10 +503,10 @@ Describe "Runtime dependency worker" {
         }
 
         It "registers, stages, protects, and supervises the worker script and module" {
-            $servicesContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "Services.psm1") -Raw
-            $stagingContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1") -Raw
-            $integrityContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Integrity.ps1") -Raw
-            $watchdogContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "Watchdog.Runtime.ps1") -Raw
+            $servicesContent = Get-Content (Join-Path $PSScriptRoot "..\lib\Services.psm1") -Raw
+            $stagingContent = Get-Content (Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1") -Raw
+            $integrityContent = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\Common.Integrity.ps1") -Raw
+            $watchdogContent = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\Watchdog.Runtime.ps1") -Raw
 
             Assert-ContentContainsAll -Content $servicesContent -Needles @(
                 '$runtimeDependencyWorkerDefinition = New-OpenPathRuntimeDependencyWorkerTaskDefinition',
@@ -529,7 +529,7 @@ Describe "Runtime dependency worker" {
 
     Context "Fast apply readiness flush contract" {
         It "flushes the Windows DNS client cache before stamping the applied generation" {
-            $runtimePath = Join-Path $PSScriptRoot ".." "lib" "Update.Runtime.psm1"
+            $runtimePath = Join-Path $PSScriptRoot "..\lib\Update.Runtime.psm1"
             $content = Get-Content $runtimePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -553,10 +553,10 @@ Describe "Runtime dependency worker" {
         }
 
         It "keeps the runtime dependency files readable by the browser user" {
-            $overlayContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "RuntimeDependency.Overlay.ps1") -Raw
-            $capabilityContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "CapabilityStorage.ps1") -Raw
-            $serviceContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Service.ps1") -Raw
-            $dnsModuleContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "DNS.psm1") -Raw
+            $overlayContent = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\RuntimeDependency.Overlay.ps1") -Raw
+            $capabilityContent = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\CapabilityStorage.ps1") -Raw
+            $serviceContent = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Service.ps1") -Raw
+            $dnsModuleContent = Get-Content (Join-Path $PSScriptRoot "..\lib\DNS.psm1") -Raw
 
             $overlayContent | Should -Match 'Set-OpenPathRuntimeDependencyReadAccess'
             # The DNS module imports the path helper through Common, so the overlay
@@ -575,8 +575,8 @@ Describe "Runtime dependency worker" {
         }
 
         It "consults the worker heartbeat before applying a fallback task trigger" {
-            $actionsContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "NativeHost.Actions.RuntimeDependency.ps1") -Raw
-            $hostScriptContent = Get-Content (Join-Path $PSScriptRoot ".." "scripts" "OpenPath-NativeHost.ps1") -Raw
+            $actionsContent = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\NativeHost.Actions.RuntimeDependency.ps1") -Raw
+            $hostScriptContent = Get-Content (Join-Path $PSScriptRoot "..\scripts\OpenPath-NativeHost.ps1") -Raw
 
             Assert-ContentContainsAll -Content $actionsContent -Needles @(
                 'function Test-NativeHostRuntimeDependencyWorkerFresh',
@@ -645,12 +645,12 @@ Describe "Runtime dependency worker" {
         }
 
         It "defaults the first wait warning to the 30 s interval" {
-            $workerContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "RuntimeDependency.Worker.ps1") -Raw
+            $workerContent = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\RuntimeDependency.Worker.ps1") -Raw
             Assert-ContentContainsAll -Content $workerContent -Needles @(
                 '[int]$LogIntervalSeconds = 30',
                 'for the Acrylic writers lock (retries=$retries pending=$pending)'
             )
-            $fastApplyContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "Update.Runtime.psm1") -Raw
+            $fastApplyContent = Get-Content (Join-Path $PSScriptRoot "..\lib\Update.Runtime.psm1") -Raw
             # No immediate warning on every fast-apply attempt: only the measured
             # wait is logged, and the worker escalates after 30 s.
             $fastApplyContent | Should -Match 'waited \$\(\$lockWaitStopwatch\.ElapsedMilliseconds\) ms for the Acrylic writers lock'

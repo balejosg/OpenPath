@@ -3,14 +3,14 @@ Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 Describe "Operational Command Script" {
     Context "Script existence" {
         It "OpenPath.ps1 exists" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             Test-Path $scriptPath | Should -BeTrue
         }
     }
 
     Context "Command routing" {
         It "Routes key commands through a unified dispatcher" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             $content.Contains('switch ($commandName)') | Should -BeTrue
@@ -29,7 +29,7 @@ Describe "Operational Command Script" {
 
     Context "AppControl doctor and recovery commands" {
         It "Documents and routes doctor appcontrol plus fail-closed recover-appcontrol" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -50,7 +50,7 @@ Describe "Operational Command Script" {
 
     Context "Egress floor report command" {
         It "Routes egress-report to the blocked-connection report and documents it in help" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
             Assert-ContentContainsAll -Content $content -Needles @(
                 "'egress-report' {",
@@ -63,7 +63,7 @@ Describe "Operational Command Script" {
 
     Context "Argument forwarding" {
         It "Normalizes named arguments before invoking child scripts" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -77,7 +77,7 @@ Describe "Operational Command Script" {
 
     Context "DNS probe selection" {
         It "Uses the shared probe selection instead of hard-coding google.com" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             $content.Contains("Test-DNSResolution -Domain 'google.com'") | Should -BeFalse
@@ -87,7 +87,7 @@ Describe "Operational Command Script" {
 
     Context "Module import order" {
         It "Keeps Firewall, AppControl and CaptivePortal commands after the Cli profile bootstrap" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
             Assert-ContentContainsAll -Content $content -Needles @(
                 "Import-Module (Join-Path `$openPathRoot 'lib\ScriptBootstrap.psm1') -Force",
@@ -120,7 +120,7 @@ Describe "Operational Command Script" {
 
     Context "Status redaction" {
         It "Redacts tokenized whitelist URLs in status output" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -133,7 +133,7 @@ Describe "Operational Command Script" {
 
     Context "Required boundary health" {
         It "does not allow HEALTHY status when AppControl or watchdog readiness is unhealthy" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -145,7 +145,7 @@ Describe "Operational Command Script" {
         }
 
         It "renders the active DNS failure mode and its reason" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -160,7 +160,7 @@ Describe "Operational Command Script" {
         }
 
         It "observes required boundary health without mutating scheduled tasks" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $tokens = $null
             $parseErrors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$parseErrors)
@@ -231,7 +231,7 @@ Describe "Operational Command Script" {
         }
 
         It "requires durable configuration as well as healthy runtime observations" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $tokens = $null
             $parseErrors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$parseErrors)
@@ -310,7 +310,7 @@ Describe "Operational Command Script" {
 
     Context "Status verdict parity" {
         BeforeAll {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $tokens = $null
             $parseErrors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$parseErrors)
@@ -509,7 +509,7 @@ Describe "Operational Command Script" {
 
     Context "Rotate token sync" {
         It "Syncs the Firefox native host state after saving a rotated whitelist URL" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Rotate-Token.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Rotate-Token.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -525,7 +525,7 @@ Describe "Operational Command Script" {
 
     Context "New verb: domains" {
         It "OpenPath.ps1 handles the 'domains' command using Get-OpenPathWhitelistSectionsFromFile" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -538,7 +538,7 @@ Describe "Operational Command Script" {
 
     Context "New verb: check" {
         It "OpenPath.ps1 handles the 'check' command using Test-DNSSinkhole and Test-DNSResolution" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -551,7 +551,7 @@ Describe "Operational Command Script" {
 
     Context "New verb: enable" {
         It "OpenPath.ps1 handles 'enable' by re-enabling the firewall and Acrylic service" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -566,7 +566,7 @@ Describe "Operational Command Script" {
         It "OpenPath.ps1 enable reapplies the configured egress floor after the update" {
             # disable tears the floor down; the update apply path does not rebuild it, so
             # enable must reconcile it explicitly instead of waiting for the watchdog.
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
             $start = $content.IndexOf("'enable' {")
             $end = $content.IndexOf("'disable' {")
@@ -575,7 +575,7 @@ Describe "Operational Command Script" {
         }
 
         It "OpenPath.ps1 enable and update clear the egress floor invariant latch" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
             $enableStart = $content.IndexOf("'enable' {")
             $enableEnd = $content.IndexOf("'disable' {")
@@ -591,7 +591,7 @@ Describe "Operational Command Script" {
 
     Context "New verb: disable" {
         It "OpenPath.ps1 handles 'disable' by suspending the firewall and stopping Acrylic" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -603,8 +603,8 @@ Describe "Operational Command Script" {
         }
 
         It "keeps the suspend path on the restore that sweeps loopback resolvers" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
-            $servicePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Service.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
+            $servicePath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Service.ps1"
             $content = Get-Content $scriptPath -Raw
             $serviceContent = Get-Content $servicePath -Raw
             $disableStart = $content.IndexOf("'disable' {")
@@ -616,7 +616,7 @@ Describe "Operational Command Script" {
 
             $disableBody | Should -Match 'Restore-OriginalDNS'
             # Restore-OriginalDNS wraps the DNS.AdapterSnapshot.ps1 leaf, whose restore ends with the sweep.
-            $leafContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.AdapterSnapshot.ps1") -Raw
+            $leafContent = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\DNS.AdapterSnapshot.ps1") -Raw
             $leafRestoreStart = $leafContent.IndexOf('function Invoke-OpenPathOriginalDnsRestore')
             $leafRestoreBody = $leafContent.Substring($leafRestoreStart)
             $restoreBody | Should -Match 'Invoke-OpenPathOriginalDnsRestore'
@@ -626,7 +626,7 @@ Describe "Operational Command Script" {
 
     Context "Help text completeness" {
         It "Show-OpenPathHelp documents all canonical verbs including the new parity additions" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             foreach ($verb in @('domains', 'check', 'enable', 'disable')) {
@@ -637,9 +637,9 @@ Describe "Operational Command Script" {
 
     Context "Verbs act on the active DNS engine" {
         BeforeAll {
-            $script:cliPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $script:cliPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $script:cliAst = [System.Management.Automation.Language.Parser]::ParseFile($script:cliPath, [ref]$null, [ref]$null)
-            . (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal' 'AppControl.Posture.ps1')
+            . (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal\AppControl.Posture.ps1')
 
             # The body of one verb of the dispatcher, without the script around it.
             function script:Get-OpenPathCliVerb {

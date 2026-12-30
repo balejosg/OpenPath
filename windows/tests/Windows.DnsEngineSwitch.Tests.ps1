@@ -25,7 +25,7 @@ Describe "DNS engine switch" {
             }
         }
 
-        Import-Module (Join-Path $PSScriptRoot ".." "lib" "DNS.psm1") -Force -Global -ErrorAction Stop
+        Import-Module (Join-Path $PSScriptRoot "..\lib\DNS.psm1") -Force -Global -ErrorAction Stop
         & (Get-Module DNS) { $script:OpenPathDnsEngineStartTimeoutSeconds = 0 }
         $global:engineTestRealWrite = & (Get-Module DNS) { Get-Command -Name Write-OpenPathAtomicJsonFile }
 
@@ -51,6 +51,14 @@ Describe "DNS engine switch" {
             $path = Get-EngineTestPath $Relative
             $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
             [System.IO.File]::WriteAllText($path, $Content)
+        }
+
+        function global:Move-EngineTestFile {
+            param([string]$Source, [string]$Destination)
+            if ([System.IO.File]::Exists($Destination)) {
+                [System.IO.File]::Delete($Destination)
+            }
+            [System.IO.File]::Move($Source, $Destination)
         }
 
         function global:Read-EngineTestFile {
@@ -225,12 +233,12 @@ Describe "DNS engine switch" {
                     $previous = [System.IO.Path]::ChangeExtension($active, 'prev.exe')
                     if ($Arguments -contains '--restore') {
                         if ($global:machine.RestoreFails -or -not [System.IO.File]::Exists($previous)) { $done.ExitCode = 1; return $done }
-                        Invoke-EngineTestStep 'swap-restore' { [System.IO.File]::Move($previous, $active, $true) }
+                        Invoke-EngineTestStep 'swap-restore' { Move-EngineTestFile -Source $previous -Destination $active }
                     }
                     else {
                         $staged = $Arguments[[array]::IndexOf($Arguments, '--staged') + 1]
                         Invoke-EngineTestStep 'swap-in' {
-                            if ([System.IO.File]::Exists($active)) { [System.IO.File]::Move($active, $previous, $true) }
+                            if ([System.IO.File]::Exists($active)) { Move-EngineTestFile -Source $active -Destination $previous }
                             [System.IO.File]::Copy($staged, $active, $true)
                         }
                     }
@@ -1338,7 +1346,7 @@ Describe "DNS engine switch" {
 
         It "Recovers a swap cut between its two renames" {
             New-EngineTestMachine -Engine openpathd
-            [System.IO.File]::Move((Get-EngineTestPath 'bin/openpathd.exe'), (Get-EngineTestPath 'bin/openpathd.prev.exe'), $true)
+            Move-EngineTestFile -Source (Get-EngineTestPath 'bin/openpathd.exe') -Destination (Get-EngineTestPath 'bin/openpathd.prev.exe')
             Set-EngineTestFile 'data/dns-engine.json' (@{
                     activeEngine = 'openpathd'; phase = 'switching'; binarySha256 = Get-EngineTestHash $global:engineTestOld
                 } | ConvertTo-Json)
@@ -1564,7 +1572,7 @@ Describe "DNS engine switch" {
 
 Describe "DNS engine switch probes" {
     BeforeAll {
-        Import-Module (Join-Path $PSScriptRoot ".." "lib" "DNS.psm1") -Force -Global -ErrorAction Stop
+        Import-Module (Join-Path $PSScriptRoot "..\lib\DNS.psm1") -Force -Global -ErrorAction Stop
     }
 
     It "Returns the response code and answer count of a DNS reply" {

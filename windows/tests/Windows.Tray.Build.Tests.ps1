@@ -544,7 +544,7 @@ Import-Module '$($runtimePath -replace "'", "''")' -Force
         @($output)[-1] | Should -Be 'ok'
     }
 
-    It "runs the tray self-test fixture on Windows" -Skip:(-not $IsWindows) {
+    It "runs the tray self-test fixture on Windows" -Skip:($env:OS -ne 'Windows_NT') {
         $compiler = Get-OpenPathNativeHostCompilerPath
         $compiler | Should -Not -Be ''
         $root = Join-Path $TestDrive ("tray-selftest-" + [guid]::NewGuid().ToString("N"))
@@ -561,7 +561,7 @@ Import-Module '$($runtimePath -replace "'", "''")' -Force
         $process.ExitCode | Should -Be 0
     }
 
-    It "compiles the branded tray on Windows with the right FileDescription and passes its self-test" -Skip:(-not $IsWindows) {
+    It "compiles the branded tray on Windows with the right FileDescription and passes its self-test" -Skip:($env:OS -ne 'Windows_NT') {
         $compiler = Get-OpenPathNativeHostCompilerPath
         $compiler | Should -Not -Be ''
         $brand = "Centro " + [char]0x00F1 + "and" + [char]0x00FA

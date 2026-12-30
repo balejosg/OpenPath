@@ -1927,6 +1927,9 @@ catch {
                 if ($argument -match '[\s"]') { '"' + $argument.Replace('"', '\"') + '"' } else { $argument }
             })
         $nativeProcess = Start-Process -FilePath $nativeShell -ArgumentList $quotedArguments -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -PassThru -WindowStyle Hidden -ErrorAction Stop
+        # Windows PowerShell 5.1 leaves ExitCode null unless the process handle is
+        # opened before waiting.
+        $null = $nativeProcess.Handle
         $comparison.runtime.processId = [int]$nativeProcess.Id
         if (-not $nativeProcess.WaitForExit(30000)) {
             try {
@@ -2795,7 +2798,7 @@ function Get-OpenPathFlatEdgeBoundaryFailureContract {
         edgeObservedRuleId = if ($event) { [string]$event.observedRuleId } else { $null }
         edgeObservedRuleName = if ($event) { [string]$event.observedRuleName } else { $null }
         edgeObservedUserSid = if ($event) { [string]$event.observedUserSid } else { $null }
-        edgeAttempts = if ($Diagnostic) { @($Diagnostic.attempts) } else { @() }
+        edgeAttempts = @(if ($Diagnostic) { @($Diagnostic.attempts) } else { @() })
         edgeTokenObserver = $tokenObserver
         edgePolicyObserver = $policyObserver
         edgeAppLockerEventQueries = $eventQueries
@@ -2926,8 +2929,8 @@ function Invoke-StudentExecutableTaskProbe {
         '8022' = 'unknown'
     }
     $appLockerEventQueries = @{}
-    $deniedEventIds = if ($PackagedAppPattern) { @(8004, 8022) } else { @(8004) }
-    $allowedEventIds = if ($PackagedAppPattern) { @(8002, 8020) } else { @(8002) }
+    $deniedEventIds = @(if ($PackagedAppPattern) { @(8004, 8022) } else { @(8004) })
+    $allowedEventIds = @(if ($PackagedAppPattern) { @(8002, 8020) } else { @(8002) })
     $probeTask = "OpenPathProbe-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
     $nativeState = $null
     $taskPrincipal = if ($env:COMPUTERNAME) { "$env:COMPUTERNAME\$UserName" } else { $UserName }
@@ -3043,10 +3046,10 @@ function Invoke-StudentExecutableTaskProbe {
                     throw "$ProbeName FAILED: executable ran and created marker file $MarkerPath under student account!"
                 }
 
-                $exactProcesses = if ($ProcessName -and $StudentSid) {
+                $exactProcesses = @(if ($ProcessName -and $StudentSid) {
                     @(Get-OpenPathExactProcessBoundaryEvidence -ProcessName $ProcessName -StudentSid $StudentSid -ExpectedExecutablePath $ExecutablePath -RestrictedGroupSid $restrictedGroupSid)
                 }
-                else { @() }
+                else { @() })
                 if ($exactProcesses.Count -gt 0) {
                     $observedExactProcessEvidence = Merge-OpenPathBoundedEvidence -Existing $observedExactProcessEvidence -Incoming $exactProcesses -Kind process
                 }
@@ -3144,10 +3147,10 @@ function Invoke-StudentExecutableTaskProbe {
                 throw "$ProbeName FAILED: executable ran and created marker file $MarkerPath under student account!"
             }
 
-            $exactProcesses = if ($ProcessName -and $StudentSid) {
+            $exactProcesses = @(if ($ProcessName -and $StudentSid) {
                 @(Get-OpenPathExactProcessBoundaryEvidence -ProcessName $ProcessName -StudentSid $StudentSid -ExpectedExecutablePath $ExecutablePath -RestrictedGroupSid $restrictedGroupSid)
             }
-            else { @() }
+            else { @() })
             if ($exactProcesses.Count -gt 0) {
                 $observedExactProcessEvidence = Merge-OpenPathBoundedEvidence -Existing $observedExactProcessEvidence -Incoming $exactProcesses -Kind process
             }
@@ -3211,7 +3214,7 @@ function Invoke-StudentExecutableTaskProbe {
                     break
                 }
 
-                $studentProcs = if ($ProcessName -and $StudentSid) {
+                $studentProcs = @(if ($ProcessName -and $StudentSid) {
                     @(Get-OpenPathExactProcessBoundaryEvidence -ProcessName $ProcessName -StudentSid $StudentSid -ExpectedExecutablePath $ExecutablePath -RestrictedGroupSid $restrictedGroupSid |
                             Where-Object { $_.matchesStudentSid })
                 }
@@ -3220,7 +3223,7 @@ function Invoke-StudentExecutableTaskProbe {
                             [pscustomobject]@{ processId = $_.Id; name = $_.ProcessName; executablePath = $null }
                         })
                 }
-                else { @() }
+                else { @() })
                 if ($studentProcs.Count -gt 0) {
                     $observedExactProcessEvidence = Merge-OpenPathBoundedEvidence -Existing $observedExactProcessEvidence -Incoming $studentProcs -Kind process
                     $allowedFound = $true
@@ -3440,7 +3443,7 @@ function Assert-InstalledOpenPathBrowserBoundaryAppControl {
     Import-Module $appControlModule -Force -Global -ErrorAction Stop
 
     $mode = if ($config.PSObject.Properties['nonAdminAppControlMode'] -and $config.nonAdminAppControlMode) { [string]$config.nonAdminAppControlMode } else { 'Enforced' }
-    $approvedBrowsers = if ($config.PSObject.Properties['approvedStudentBrowsers'] -and $config.approvedStudentBrowsers) { @($config.approvedStudentBrowsers) } else { @('Firefox') }
+    $approvedBrowsers = @(if ($config.PSObject.Properties['approvedStudentBrowsers'] -and $config.approvedStudentBrowsers) { @($config.approvedStudentBrowsers) } else { @('Firefox') })
     $profile = if ($config.PSObject.Properties['appControlProfile'] -and $config.appControlProfile) { [string]$config.appControlProfile } else { 'ManagedBrowserCompatibility' }
     $catalog = if ($config.PSObject.Properties['approvedApplicationCatalog']) { $config.approvedApplicationCatalog } else { $null }
     if ($profile -eq 'StrictApplicationAllowlist' -and -not $config.PSObject.Properties['activeAppControlProfile']) {

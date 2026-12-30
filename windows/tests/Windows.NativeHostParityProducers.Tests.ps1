@@ -39,10 +39,17 @@ Describe 'Native host parity on producer files (Phase 5.3 A4)' {
         $script:ProducerCreatedTask = $false
         if ($script:ProducerPowerShellAvailable) {
             Remove-Item -LiteralPath $script:ProducerSentinel -Force -ErrorAction SilentlyContinue
-            $existing = & schtasks.exe /Query /TN $script:ProducerTaskName 2>$null
-            if ($LASTEXITCODE -ne 0) {
-                & schtasks.exe /Create /TN $script:ProducerTaskName /SC ONCE /SD 12/31/2030 /ST 12:00 /TR "cmd /c copy /Y NUL $($script:ProducerSentinel)" /F 2>$null | Out-Null
-                if ($LASTEXITCODE -eq 0) { $script:ProducerCreatedTask = $true }
+            $previousErrorActionPreference = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                $existing = & schtasks.exe /Query /TN $script:ProducerTaskName 2>$null
+                if ($LASTEXITCODE -ne 0) {
+                    & schtasks.exe /Create /TN $script:ProducerTaskName /SC ONCE /SD 12/31/2030 /ST 12:00 /TR "cmd /c copy /Y NUL $($script:ProducerSentinel)" /F 2>$null | Out-Null
+                    if ($LASTEXITCODE -eq 0) { $script:ProducerCreatedTask = $true }
+                }
+            }
+            finally {
+                $ErrorActionPreference = $previousErrorActionPreference
             }
         }
 
@@ -97,7 +104,14 @@ Describe 'Native host parity on producer files (Phase 5.3 A4)' {
 
     AfterAll {
         if ($script:ProducerCreatedTask) {
-            & schtasks.exe /Delete /TN $script:ProducerTaskName /F 2>$null | Out-Null
+            $previousErrorActionPreference = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                & schtasks.exe /Delete /TN $script:ProducerTaskName /F 2>$null | Out-Null
+            }
+            finally {
+                $ErrorActionPreference = $previousErrorActionPreference
+            }
         }
         Remove-Item -LiteralPath $script:ProducerSentinel -Force -ErrorAction SilentlyContinue
     }

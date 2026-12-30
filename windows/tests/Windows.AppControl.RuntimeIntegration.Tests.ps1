@@ -103,9 +103,9 @@ Describe 'AppControl public runtime integration' {
                 PackageFullName = 'Runtime_1.0.0.0_x64__abc'
                 Publisher = 'CN=Runtime'
             }
-            Mock Test-AppLockerPolicy { @([pscustomobject]@{ PolicyDecision = 'AllowedByDefault' }) }
+            Mock Test-AppLockerPolicy { @([pscustomobject]@{ PolicyDecision = 'AllowedByDefault' }) } -RemoveParameterType Packages
             { Invoke-OpenPathAppLockerPackageEvaluation -PolicyXml $policy -Packages @($native) -UserSid 'S-1-5-21-1' } | Should -Throw 'appcontrol_windows_runtime_probe_failed'
-            Mock Test-AppLockerPolicy { @([pscustomobject]@{ PolicyDecision = 'Allowed' }) }
+            Mock Test-AppLockerPolicy { @([pscustomobject]@{ PolicyDecision = 'Allowed' }) } -RemoveParameterType Packages
             $decision = @(Invoke-OpenPathAppLockerPackageEvaluation -PolicyXml $policy -Packages @($native) -UserSid 'S-1-5-21-1')
             $decision.Count | Should -Be 1
             $decision[0].PolicyDecision | Should -Be 'Allowed'
@@ -138,7 +138,7 @@ Describe 'AppControl public runtime integration' {
                 PackageFullName = 'Microsoft.MicrosoftEdgeDevToolsClient_1.0.0.0_x64__abc'
                 Publisher = 'CN=Microsoft Windows'
             }
-            Mock Test-AppLockerPolicy { @([pscustomobject]@{ PolicyDecision = 'Denied' }) }
+            Mock Test-AppLockerPolicy { @([pscustomobject]@{ PolicyDecision = 'Denied' }) } -RemoveParameterType Packages
             $decision = @(Invoke-OpenPathAppLockerPackageEvaluation -PolicyXml $policy -Packages @($deniedPackage) -UserSid 'S-1-5-21-1')
             $decision.Count | Should -Be 1
             $decision[0].Expected | Should -Be 'Denied'

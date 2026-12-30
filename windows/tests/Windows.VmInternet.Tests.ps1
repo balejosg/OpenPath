@@ -1128,7 +1128,7 @@ Describe "Virtual machine Internet: decision and reconciler" {
             $script:pc.Notices.Count | Should -Be 1
         }
 
-        It "waits until the machine processes are gone" -Skip:$IsWindows {
+        It "waits until the machine processes are gone" -Skip:($env:OS -eq 'Windows_NT') {
             $program = Join-Path $TestDrive 'FakeVm'
             Copy-Item -LiteralPath (Get-Command sleep -CommandType Application | Select-Object -First 1).Source -Destination $program
             1..3 | ForEach-Object { Start-Process -FilePath $program -ArgumentList 60 }
@@ -1329,7 +1329,15 @@ Restore-OpenPathVmInternet -OpenPathRoot '$TestDrive' -Confirm:`$false
             . (Join-Path (Join-Path $script:libPath 'internal') 'SessionProcess.ps1')
             $source = Get-OpenPathSessionProcessSource
 
-            { Add-Type -TypeDefinition ($source -replace 'namespace OpenPath\b', 'namespace OpenPathCompileCheck') -Language CSharp -CompilerOptions '-langversion:5' -ErrorAction Stop } |
+            $compileParameters = @{
+                TypeDefinition = ($source -replace 'namespace OpenPath\b', 'namespace OpenPathCompileCheck')
+                Language       = 'CSharp'
+                ErrorAction    = 'Stop'
+            }
+            if ((Get-Command Add-Type).Parameters.ContainsKey('CompilerOptions')) {
+                $compileParameters.CompilerOptions = '-langversion:5'
+            }
+            { Add-Type @compileParameters } |
                 Should -Not -Throw
         }
 
@@ -1342,7 +1350,7 @@ Restore-OpenPathVmInternet -OpenPathRoot '$TestDrive' -Confirm:`$false
             @($output)[-1] | Should -Be 'False'
         }
 
-        It "reports not started instead of throwing where the session cannot be opened" -Skip:$IsWindows {
+        It "reports not started instead of throwing where the session cannot be opened" -Skip:($env:OS -eq 'Windows_NT') {
             Mock Write-OpenPathLog { } -ModuleName Network
             $leaf = Join-Path (Join-Path $script:libPath 'internal') 'SessionProcess.ps1'
             . $leaf
@@ -1354,7 +1362,7 @@ Restore-OpenPathVmInternet -OpenPathRoot '$TestDrive' -Confirm:`$false
             $result.Output | Should -Be ''
         }
 
-        It "says that a message was not shown instead of throwing" -Skip:$IsWindows {
+        It "says that a message was not shown instead of throwing" -Skip:($env:OS -eq 'Windows_NT') {
             . (Join-Path (Join-Path $script:libPath 'internal') 'SessionProcess.ps1')
 
             Send-OpenPathSessionMessage -SessionId 1 -Message 'x' | Should -BeFalse

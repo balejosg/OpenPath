@@ -554,8 +554,8 @@ Describe "Policy writers follow the active DNS engine" {
 
     Context "Backup rollback" {
         BeforeAll {
-            . (Join-Path $script:libPath 'internal' 'Common.Config.ps1')
-            . (Join-Path $script:libPath 'internal' 'Update.Script.Rollback.ps1')
+            . (Join-Path $script:libPath 'internal\Common.Config.ps1')
+            . (Join-Path $script:libPath 'internal\Update.Script.Rollback.ps1')
             function Invoke-OpenPathUpdateWritersLockScope { param([string]$Stage, [scriptblock]$Action) return (& $Action) }
             function Get-OpenPathWhitelistSectionsFromFile { param($Path) [pscustomobject]@{ IsDisabled = $false; Whitelist = @('allowed.example'); BlockedSubdomains = @() } }
             function Sync-FirefoxNativeHostMirror { param($Config, $WhitelistPath) }
@@ -584,23 +584,23 @@ Describe "Policy writers follow the active DNS engine" {
 
     Context "Resident PowerShell worker script" {
         BeforeAll {
-            $script:workerScript = Join-Path (Split-Path $script:libPath -Parent) 'scripts' 'Start-RuntimeDependencyWorker.ps1'
+            $script:workerScript = Join-Path (Split-Path $script:libPath -Parent) 'scripts\Start-RuntimeDependencyWorker.ps1'
 
             function Invoke-WriterTestWorkerScript {
                 param([string]$Client = 'installed')
-                $internal = Join-Path $global:writerTestRoot 'lib' 'internal'
+                $internal = Join-Path $global:writerTestRoot 'lib\internal'
                 $null = New-Item -ItemType Directory -Path $internal -Force
                 foreach ($name in 'CapabilityStorage.ps1', 'WindowsRoot.ps1') {
-                    Copy-Item -LiteralPath (Join-Path $script:libPath 'internal' $name) -Destination $internal
+                    Copy-Item -LiteralPath (Join-Path $script:libPath "internal\$name") -Destination $internal
                 }
                 if ($Client -eq 'installed') {
-                    Copy-Item -LiteralPath (Join-Path $script:libPath 'internal' 'DNS.AgentService.ps1') -Destination $internal
+                    Copy-Item -LiteralPath (Join-Path $script:libPath 'internal\DNS.AgentService.ps1') -Destination $internal
                 }
                 elseif ($Client -eq 'broken') {
                     Set-Content -LiteralPath (Join-Path $internal 'DNS.AgentService.ps1') -Value 'function Broken { if ( }'
                 }
                 # Stands for the agent: exit code 7 means the worker loop ran.
-                Set-Content -LiteralPath (Join-Path $global:writerTestRoot 'lib' 'Update.Runtime.psm1') -Value @'
+                Set-Content -LiteralPath (Join-Path $global:writerTestRoot 'lib\Update.Runtime.psm1') -Value @'
 function Initialize-OpenPathUpdateRuntimeSession { param($OpenPathRoot) }
 function Write-OpenPathLog { param($Message, $Level) }
 function Invoke-OpenPathRuntimeDependencyWorkerPrewarm { param($OpenPathRoot) }

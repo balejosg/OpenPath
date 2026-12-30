@@ -9,9 +9,9 @@ BeforeDiscovery {
     $script:liveAllowed = (
         $env:RUNNER_ENVIRONMENT -eq 'self-hosted' -and
         $env:OPENPATH_CONTRACT_REAL_FIREWALL -eq '1' -and
-        $IsWindows
+        ($env:OS -eq 'Windows_NT')
     )
-    Import-Module (Join-Path $PSScriptRoot 'contract-scenarios' 'ContractScenarios.Helpers.psm1') -Force
+    Import-Module (Join-Path $PSScriptRoot 'contract-scenarios\ContractScenarios.Helpers.psm1') -Force
 
     $script:windowsScenarioCases = @()
     $script:windowsDnsCases = @()
@@ -25,9 +25,9 @@ BeforeDiscovery {
 
 Describe 'Live firewall contract scenarios (self-hosted lab runner only)' -Skip:(-not $script:liveAllowed) {
     BeforeAll {
-        Import-Module (Join-Path $PSScriptRoot 'contract-scenarios' 'ContractScenarios.Helpers.psm1') -Force
-        $script:repoRoot = Join-Path $PSScriptRoot '..' '..'
-        $script:libPath = Join-Path $script:repoRoot 'windows' 'lib'
+        Import-Module (Join-Path $PSScriptRoot 'contract-scenarios\ContractScenarios.Helpers.psm1') -Force
+        $script:repoRoot = Join-Path $PSScriptRoot '..\..'
+        $script:libPath = Join-Path $script:repoRoot 'windows\lib'
         $script:installRoot = 'C:\OpenPath'
         Import-Module (Join-Path $script:libPath 'Common.psm1') -Force -Global
         Import-Module (Join-Path $script:libPath 'Firewall.psm1') -Force -Global
@@ -38,7 +38,7 @@ Describe 'Live firewall contract scenarios (self-hosted lab runner only)' -Skip:
 
         # Acrylic first: the firewall policy only lets the proxy reach its
         # upstream when the executable is there, and the download needs open DNS.
-        . (Join-Path $PSScriptRoot 'ci' 'windows-direct-runtime-staging.ps1')
+        . (Join-Path $PSScriptRoot 'ci\windows-direct-runtime-staging.ps1')
         Install-OpenPathDirectRunnerAcrylic -RepoRoot $script:repoRoot
         Import-Module (Join-Path $script:libPath 'DNS.psm1') -Force -Global
 
@@ -50,7 +50,7 @@ Describe 'Live firewall contract scenarios (self-hosted lab runner only)' -Skip:
             foreach ($name in 'lib', 'scripts') {
                 $target = Join-Path $script:installRoot $name
                 New-Item -ItemType Directory -Path $target -Force | Out-Null
-                Copy-Item -Path (Join-Path $script:repoRoot 'windows' $name '*') -Destination $target -Recurse -Force -ErrorAction Stop
+                Copy-Item -Path (Join-Path $script:repoRoot "windows\$name\*") -Destination $target -Recurse -Force -ErrorAction Stop
             }
             $data = Join-Path $script:installRoot 'data'
             New-Item -ItemType Directory -Path $data -Force | Out-Null
@@ -92,12 +92,12 @@ Describe 'Live firewall contract scenarios (self-hosted lab runner only)' -Skip:
             # step is the backstop if this suite dies mid-flight.
             if ($script:engine -eq 'openpathd') {
                 Write-OpenPathE2EDnsEngineDiagnostics -OpenPathRoot $script:installRoot -OutputDirectory (
-                    Join-Path $PSScriptRoot 'artifacts' 'windows-contract-scenarios' 'openpathd')
+                    Join-Path $PSScriptRoot 'artifacts\windows-contract-scenarios\openpathd')
                 foreach ($failure in @(Remove-OpenPathE2EDnsEngineService)) { Write-Warning $failure }
                 foreach ($failure in @(Reset-OpenPathE2ELoopbackResolver -ServerAddresses '1.1.1.1', '8.8.8.8')) {
                     Write-Warning $failure
                 }
-                Remove-Item -LiteralPath (Join-Path $script:installRoot 'data' 'dns-engine.json') -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath (Join-Path $script:installRoot 'data\dns-engine.json') -Force -ErrorAction SilentlyContinue
             }
             if (Get-Command -Name Remove-OpenPathFirewall -ErrorAction SilentlyContinue) {
                 Remove-OpenPathFirewall | Out-Null

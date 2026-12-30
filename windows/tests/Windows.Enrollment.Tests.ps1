@@ -3,7 +3,7 @@ Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 Describe "Enrollment script" {
     Context "Standalone bootstrap" {
         It "Uses the shared standalone bootstrap helper for enrollment reconfiguration" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "scripts" "Enroll-Machine.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\scripts\Enroll-Machine.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -22,7 +22,7 @@ Describe "Enrollment script" {
 
     Context "Token modes" {
         It "Supports registration and enrollment token parameters" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "scripts" "Enroll-Machine.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\scripts\Enroll-Machine.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -37,7 +37,7 @@ Describe "Enrollment script" {
         }
 
         It "Preserves enrollment errors for the installer to surface" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Enrollment.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Enrollment.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -51,7 +51,7 @@ Describe "Enrollment script" {
 
     Context "Firefox native host sync" {
         It "Registers the Firefox native host after persisting enrollment config" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "scripts" "Enroll-Machine.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\scripts\Enroll-Machine.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(

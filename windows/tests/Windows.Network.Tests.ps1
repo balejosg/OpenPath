@@ -2,7 +2,7 @@ Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 
 Describe "Network bridge-filter neutralization" {
     BeforeAll {
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Import-Module "$modulePath\Network.psm1" -Force -Global -ErrorAction SilentlyContinue
 
         # The NetAdapter cmdlets only exist on Windows; stub them so the module's

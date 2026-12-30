@@ -6,11 +6,11 @@
 # and only runs on the self-hosted lab runner.
 
 Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
-Import-Module (Join-Path $PSScriptRoot ".." ".." "tests" "e2e" "contract-scenarios" "ContractScenarios.Helpers.psm1") -Force
+Import-Module (Join-Path $PSScriptRoot "..\..\tests\e2e\contract-scenarios\ContractScenarios.Helpers.psm1") -Force
 
 Describe "Contract scenarios (mocked Windows unit rung)" {
     BeforeAll {
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Import-Module "$modulePath\Firewall.psm1" -Force -ErrorAction SilentlyContinue
     }
 

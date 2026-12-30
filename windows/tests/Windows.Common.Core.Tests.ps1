@@ -1,7 +1,7 @@
 Describe "Common Module" {
     BeforeAll {
         Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Import-Module (Join-Path $modulePath "Common.psm1") -Force -Global -ErrorAction Stop
         Import-Module (Join-Path $modulePath "DNS.psm1") -Force -Global -ErrorAction Stop
         Import-Module (Join-Path $modulePath "Firewall.psm1") -Force -Global -ErrorAction Stop
@@ -13,7 +13,7 @@ Describe "Common Module" {
 
     Context "Capability-sensitive storage" {
         BeforeAll {
-            . (Join-Path $PSScriptRoot ".." "lib" "internal" "CapabilityStorage.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\internal\CapabilityStorage.ps1")
         }
 
         It "Derives runtime dependency and native host storage paths from the OpenPath root" {
@@ -38,7 +38,7 @@ Describe "Common Module" {
         }
 
         It "Exposes narrow ACL profiles for captive portal recovery queue and result storage" {
-            $capabilityStoragePath = Join-Path $PSScriptRoot ".." "lib" "internal" "CapabilityStorage.ps1"
+            $capabilityStoragePath = Join-Path $PSScriptRoot "..\lib\internal\CapabilityStorage.ps1"
             $content = Get-Content $capabilityStoragePath -Raw
 
             foreach ($needle in @(
@@ -59,7 +59,7 @@ Describe "Common Module" {
         }
 
         It "Uses Windows ACL tooling with portable SIDs for the restricted pending state" {
-            $capabilityStoragePath = Join-Path $PSScriptRoot ".." "lib" "internal" "CapabilityStorage.ps1"
+            $capabilityStoragePath = Join-Path $PSScriptRoot "..\lib\internal\CapabilityStorage.ps1"
             $content = Get-Content $capabilityStoragePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -217,7 +217,7 @@ Describe "Common Module" {
 
         Context "Failing ACL cmdlets" {
             BeforeAll {
-                . (Join-Path $PSScriptRoot ".." "lib" "internal" "AgentPublicState.ps1")
+                . (Join-Path $PSScriptRoot "..\lib\internal\AgentPublicState.ps1")
             }
 
             BeforeEach {
@@ -356,7 +356,7 @@ Describe "Common Module" {
         }
 
         It "Appends with shared file access and retry tolerance" {
-            $systemModulePath = Join-Path $PSScriptRoot ".." "lib" "internal" "Common.System.ps1"
+            $systemModulePath = Join-Path $PSScriptRoot "..\lib\internal\Common.System.ps1"
             $content = Get-Content $systemModulePath -Raw
             $content | Should -Match '\[System\.IO\.FileShare\]::ReadWrite'
             $content | Should -Match 'for \(\$attempt = 1; \$attempt -le 5; \$attempt\+\+\)'
@@ -488,7 +488,7 @@ Describe "Common Module" {
     }
 
     Context "Get-PrimaryDNS" {
-        It "Returns a valid IP address string" -Skip:(-not $IsWindows) {
+        It "Returns a valid IP address string" -Skip:($env:OS -ne 'Windows_NT') {
             $dns = InModuleScope Common {
                 Get-PrimaryDNS
             }
@@ -522,8 +522,8 @@ Describe "Common Module" {
 
     Context "Protected mode helpers" {
         It "Defines Restore-OpenPathProtectedMode with optional Acrylic restart" {
-            $commonPath = Join-Path $PSScriptRoot ".." "lib" "Common.psm1"
-            $domainsHelperPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Domains.ps1"
+            $commonPath = Join-Path $PSScriptRoot "..\lib\Common.psm1"
+            $domainsHelperPath = Join-Path $PSScriptRoot "..\lib\internal\Common.Domains.ps1"
             $content = Get-Content $domainsHelperPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -537,14 +537,14 @@ Describe "Common Module" {
         }
 
         It "Avoids full firewall rebuild when protected-mode firewall rules are already active" {
-            $domainsHelperPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Domains.ps1"
+            $domainsHelperPath = Join-Path $PSScriptRoot "..\lib\internal\Common.Domains.ps1"
             $content = Get-Content $domainsHelperPath -Raw
 
             $content | Should -Match '(?s)function Restore-OpenPathProtectedMode.*?Test-FirewallActive.*?return \$true.*?Set-OpenPathFirewall'
         }
 
         It "Reuses Restore-OpenPathProtectedMode during checkpoint restore" {
-            $whitelistHelperPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Whitelist.ps1"
+            $whitelistHelperPath = Join-Path $PSScriptRoot "..\lib\internal\Common.Whitelist.ps1"
             $content = Get-Content $whitelistHelperPath -Raw
 
             $content | Should -Match '(?s)function Restore-OpenPathLatestCheckpoint.*?Restore-OpenPathProtectedMode -Config \$Config'
@@ -554,7 +554,7 @@ Describe "Common Module" {
             # Regression: a failed Set-OpenPathFirewall leaves enforcement partially applied,
             # but the branch returned $true regardless, hiding it. It must propagate the
             # boolean result and drop the old `| Out-Null` + `return $true`.
-            $domainsHelperPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Domains.ps1"
+            $domainsHelperPath = Join-Path $PSScriptRoot "..\lib\internal\Common.Domains.ps1"
             $content = Get-Content $domainsHelperPath -Raw
 
             $content | Should -Match '\$firewallConfigured = \[bool\]\(Set-OpenPathFirewall'
@@ -564,7 +564,7 @@ Describe "Common Module" {
     }
 
     Context "Get-OpenPathDnsProbeDomains" {
-        It "Prefers cached whitelist domains before protected fallbacks" -Skip:(-not $IsWindows) {
+        It "Prefers cached whitelist domains before protected fallbacks" -Skip:($env:OS -ne 'Windows_NT') {
             $expectedWhitelistPath = 'C:\OpenPath\data\whitelist.txt'
 
             Mock Test-Path { $true } -ModuleName Common -ParameterFilter { $Path -eq $expectedWhitelistPath }
@@ -674,7 +674,7 @@ Describe "Common Module" {
         }
 
         It "Update.Runtime shares the canonical machine-token implementation" {
-            $updateRuntime = Import-Module (Join-Path $PSScriptRoot '..' 'lib' 'Update.Runtime.psm1') -Force -PassThru
+            $updateRuntime = Import-Module (Join-Path $PSScriptRoot '..\lib\Update.Runtime.psm1') -Force -PassThru
             try {
                 & $updateRuntime { Get-OpenPathMachineTokenFromWhitelistUrl -WhitelistUrl 'https://api.example.com/w/abc%2Btoken/whitelist.txt' } | Should -Be 'abc+token'
             }
@@ -684,7 +684,7 @@ Describe "Common Module" {
         }
 
         It "Update.Runtime does not redefine the machine-token function locally" {
-            $updateRuntimeContent = Get-Content (Join-Path $PSScriptRoot '..' 'lib' 'Update.Runtime.psm1') -Raw
+            $updateRuntimeContent = Get-Content (Join-Path $PSScriptRoot '..\lib\Update.Runtime.psm1') -Raw
             $updateRuntimeContent | Should -Not -Match 'function Get-OpenPathMachineTokenFromWhitelistUrl'
             $updateRuntimeContent | Should -Match ([regex]::Escape("internal\Common.MachineToken.ps1"))
         }
@@ -886,14 +886,14 @@ Describe "Common Module" {
             # Fresh pwsh so no Common export leaks into the Get-Command guards inside
             # Get-OpenPathRuntimeDependencyProtectedHosts (this reproduces the native
             # host context, where only the Policy floor applies).
-            $policyPath = Join-Path $PSScriptRoot '..' 'lib' 'internal' 'RuntimeDependency.Policy.ps1'
+            $policyPath = Join-Path $PSScriptRoot '..\lib\internal\RuntimeDependency.Policy.ps1'
             $script = "`$ErrorActionPreference='Stop'; . '$policyPath'; `$h = @(Get-OpenPathRuntimeDependencyProtectedHosts); `$h.Count"
             $count = & pwsh -NoProfile -Command $script
             [int]($count | Select-Object -Last 1) | Should -Be 59
         }
 
         It "Standalone protected floor covers the probe, Microsoft, Firefox, and NTP anchors" {
-            $policyPath = Join-Path $PSScriptRoot '..' 'lib' 'internal' 'RuntimeDependency.Policy.ps1'
+            $policyPath = Join-Path $PSScriptRoot '..\lib\internal\RuntimeDependency.Policy.ps1'
             $script = "`$ErrorActionPreference='Stop'; . '$policyPath'; @(Get-OpenPathRuntimeDependencyProtectedHosts) -join ','"
             $joined = (& pwsh -NoProfile -Command $script | Select-Object -Last 1)
             foreach ($expected in @('detectportal.firefox.com', 'firefox-portal-detection.com', 'msftconnecttest.com', 'windowsupdate.com', 'graph.microsoft.com', 'blob.core.windows.net', 'aus5.mozilla.org', 'clients2.googleusercontent.com', 'time.windows.com')) {
@@ -902,7 +902,7 @@ Describe "Common Module" {
         }
 
         It "Standalone policy floor is composed from the shared domain catalog (fail-closed without it)" {
-            $policyPath = Join-Path $PSScriptRoot '..' 'lib' 'internal' 'RuntimeDependency.Policy.ps1'
+            $policyPath = Join-Path $PSScriptRoot '..\lib\internal\RuntimeDependency.Policy.ps1'
             $script = "`$ErrorActionPreference='Stop'; . '$policyPath'; if (-not (Get-Command Get-OpenPathMicrosoftSystemDomains -ErrorAction SilentlyContinue)) { 'CATALOG-MISSING' } else { 'CATALOG-LOADED' }"
             (& pwsh -NoProfile -Command $script | Select-Object -Last 1) | Should -Be 'CATALOG-LOADED'
         }
@@ -1293,7 +1293,7 @@ youtube.com/watch?v=abc
 
     Context "Read-OpenPathCaptivePortalStateJson" {
         BeforeAll {
-            . (Join-Path $PSScriptRoot '..' 'lib' 'internal' 'CaptivePortal.StateFiles.ps1')
+            . (Join-Path $PSScriptRoot '..\lib\internal\CaptivePortal.StateFiles.ps1')
         }
 
         It "Returns null for a missing file" {

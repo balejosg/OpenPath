@@ -49,7 +49,7 @@ Describe "DNS Module" {
             function global:Stop-Service { }
         }
 
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Import-Module "$modulePath\DNS.psm1" -Force -Global -ErrorAction Stop
     }
 
@@ -202,10 +202,10 @@ Export-ModuleMember -Function Resolve-DnsName
 
     Context "Original DNS snapshot" {
         It "Snapshots adapter identity and IPv4 DNS before local DNS mutation" {
-            $servicePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Service.ps1"
+            $servicePath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Service.ps1"
             $content = Get-Content $servicePath -Raw
             # The snapshot payload moved to the DNS.AdapterSnapshot.ps1 leaf (2026-11-17 reversion owners).
-            $leafPath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.AdapterSnapshot.ps1"
+            $leafPath = Join-Path $PSScriptRoot "..\lib\internal\DNS.AdapterSnapshot.ps1"
             $leafContent = Get-Content $leafPath -Raw
             $fingerprintBody = [regex]::Match($leafContent, '(?s)function Get-OpenPathDnsNetworkFingerprint \{.*?\r?\n\}\r?\n\r?\nfunction ConvertFrom-OpenPathDnsNameServerValue').Value
 
@@ -322,9 +322,9 @@ Export-ModuleMember -Function Resolve-DnsName
         # snapshot has no Gateway/networkFingerprint, so the refresh sees a "new" network and
         # overwrites it with a capture taken while the adapter is pinned to 127.0.0.1.
         It "A snapshot written by the installer is not replaced on the same network" {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Dns.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Dns.ps1")
             $snapshotRoot = Join-Path $TestDrive 'installer-same-network'
-            $snapshotPath = Join-Path $snapshotRoot 'data' 'original-dns.json'
+            $snapshotPath = Join-Path $snapshotRoot 'data\original-dns.json'
             $global:openPathSnapshotPath = $snapshotPath
             $global:openPathDnsPinned = $false
             if (-not (Get-Command -Name Get-NetRoute -ErrorAction SilentlyContinue)) {
@@ -376,10 +376,10 @@ Export-ModuleMember -Function Resolve-DnsName
         }
 
         It "Restores DNS by InterfaceGuid with index and alias fallback and resets empty server lists" {
-            $servicePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Service.ps1"
+            $servicePath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Service.ps1"
             $content = Get-Content $servicePath -Raw
             # The matching rule moved to the DNS.AdapterSnapshot.ps1 leaf (2026-11-17 reversion owners).
-            $leafContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.AdapterSnapshot.ps1") -Raw
+            $leafContent = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\DNS.AdapterSnapshot.ps1") -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
                 'function Restore-OriginalDNS',
@@ -401,7 +401,7 @@ Export-ModuleMember -Function Resolve-DnsName
         }
 
         It "Resets captive portal DNS from active adapters without reading stale snapshots" {
-            $servicePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Service.ps1"
+            $servicePath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Service.ps1"
             $content = Get-Content $servicePath -Raw
             $portalRestoreBody = [regex]::Match($content, '(?s)function Restore-OpenPathCaptivePortalDNS \{.*?\r?\n\}\r?\n\r?\nfunction Get-AcrylicService').Value
 
@@ -420,7 +420,7 @@ Export-ModuleMember -Function Resolve-DnsName
         }
 
         It "Keeps Restore-OriginalDNS snapshot rollback behavior for OpenPath cleanup" {
-            $servicePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Service.ps1"
+            $servicePath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Service.ps1"
             $content = Get-Content $servicePath -Raw
             $restoreOriginalBody = [regex]::Match($content, '(?s)function Restore-OriginalDNS \{.*?\r?\n\}\r?\n\r?\nfunction Restore-OpenPathCaptivePortalDNS').Value
 
@@ -742,11 +742,11 @@ Export-ModuleMember -Function Resolve-DnsName
         }
 
         It "Exposes runtime dependency policy, queue, and overlay as split internal modules" {
-            $internalPath = Join-Path $PSScriptRoot ".." "lib" "internal"
+            $internalPath = Join-Path $PSScriptRoot "..\lib\internal"
             $policyPath = Join-Path $internalPath "RuntimeDependency.Policy.ps1"
             $queuePath = Join-Path $internalPath "RuntimeDependency.Queue.ps1"
             $overlayPath = Join-Path $internalPath "RuntimeDependency.Overlay.ps1"
-            $dnsModulePath = Join-Path $PSScriptRoot ".." "lib" "DNS.psm1"
+            $dnsModulePath = Join-Path $PSScriptRoot "..\lib\DNS.psm1"
             $dnsModuleContent = Get-Content $dnsModulePath -Raw
 
             Test-Path $policyPath | Should -BeTrue
@@ -1026,7 +1026,7 @@ Export-ModuleMember -Function Resolve-DnsName
         }
 
         It "Tightens the Acrylic service wait and DNS flush hot paths" {
-            $servicePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Service.ps1"
+            $servicePath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Service.ps1"
             $serviceContent = Get-Content $servicePath -Raw
 
             Assert-ContentContainsAll -Content $serviceContent -Needles @(
@@ -1037,7 +1037,7 @@ Export-ModuleMember -Function Resolve-DnsName
                 'ipconfig'
             )
 
-            $configPath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Config.ps1"
+            $configPath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Config.ps1"
             $configContent = Get-Content $configPath -Raw
             Assert-ContentContainsAll -Content $configContent -Needles @(
                 'Write-AcrylicHostsFile -Path $hostsPath -Content $content -SkipIfUnchanged',
@@ -1047,7 +1047,7 @@ Export-ModuleMember -Function Resolve-DnsName
         }
 
         It "Builds runtime dependency validation sets once per batch and caches them per process" {
-            $overlayPath = Join-Path $PSScriptRoot ".." "lib" "internal" "RuntimeDependency.Overlay.ps1"
+            $overlayPath = Join-Path $PSScriptRoot "..\lib\internal\RuntimeDependency.Overlay.ps1"
             $overlayContent = Get-Content $overlayPath -Raw
             Assert-ContentContainsAll -Content $overlayContent -Needles @(
                 '$blockedSubdomainSet = New-OpenPathRuntimeDependencyBlockedSubdomainSet',
@@ -1056,7 +1056,7 @@ Export-ModuleMember -Function Resolve-DnsName
                 '-BlockedSubdomainSet $blockedSubdomainSet'
             )
 
-            $policyPath = Join-Path $PSScriptRoot ".." "lib" "internal" "RuntimeDependency.Policy.ps1"
+            $policyPath = Join-Path $PSScriptRoot "..\lib\internal\RuntimeDependency.Policy.ps1"
             $policyContent = Get-Content $policyPath -Raw
             Assert-ContentContainsAll -Content $policyContent -Needles @(
                 'function New-OpenPathRuntimeDependencyPolicyContext',
@@ -1078,7 +1078,7 @@ Export-ModuleMember -Function Resolve-DnsName
             }
         }
 
-        It "Dedupe, prunes expired runtime dependency overlay entries, and enforces capacity" -Skip:(-not $IsWindows) {
+        It "Dedupe, prunes expired runtime dependency overlay entries, and enforces capacity" -Skip:($env:OS -ne 'Windows_NT') {
             InModuleScope DNS {
                 $overlayPath = Join-Path $TestDrive "runtime-dependency-overlay.json"
                 $now = [DateTimeOffset]::UtcNow
@@ -1125,7 +1125,7 @@ Export-ModuleMember -Function Resolve-DnsName
             }
         }
 
-        It "Logs an auditable telemetry line for each net-new runtime dependency auto-allow" -Skip:(-not $IsWindows) {
+        It "Logs an auditable telemetry line for each net-new runtime dependency auto-allow" -Skip:($env:OS -ne 'Windows_NT') {
             Mock Write-OpenPathLog { } -ModuleName DNS
 
             InModuleScope DNS {
@@ -1380,7 +1380,7 @@ Export-ModuleMember -Function Resolve-DnsName
             }
         }
 
-        It "Keeps runtime dependency overlays for anchors covered by a whitelisted parent domain" -Skip:(-not $IsWindows) {
+        It "Keeps runtime dependency overlays for anchors covered by a whitelisted parent domain" -Skip:($env:OS -ne 'Windows_NT') {
             $previousOverlayPath = $env:OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_PATH
             $overlayPath = Join-Path ([System.IO.Path]::GetTempPath()) ("openpath-runtime-overlay-" + [Guid]::NewGuid().ToString("N") + ".json")
 
@@ -1422,7 +1422,7 @@ Export-ModuleMember -Function Resolve-DnsName
             }
         }
 
-        It "Processes queued reddit runtime dependencies into exact FW rules before the default block" -Skip:(-not $IsWindows) {
+        It "Processes queued reddit runtime dependencies into exact FW rules before the default block" -Skip:($env:OS -ne 'Windows_NT') {
             $previousOverlayPath = $env:OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_PATH
             $previousQueuePath = $env:OPENPATH_RUNTIME_DEPENDENCY_QUEUE_PATH
             $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("openpath-runtime-queue-" + [Guid]::NewGuid().ToString("N"))
@@ -1591,10 +1591,10 @@ Export-ModuleMember -Function Resolve-DnsName
         }
 
         It "Keeps Acrylic hosts modeling and rendering split into helpers" {
-            $modulePath = Join-Path $PSScriptRoot ".." "lib" "DNS.psm1"
-            $configPath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Config.ps1"
-            $modelPath = Join-Path $PSScriptRoot ".." "lib" "internal" "AcrylicHostsModel.ps1"
-            $rendererPath = Join-Path $PSScriptRoot ".." "lib" "internal" "AcrylicHostsRenderer.ps1"
+            $modulePath = Join-Path $PSScriptRoot "..\lib\DNS.psm1"
+            $configPath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Config.ps1"
+            $modelPath = Join-Path $PSScriptRoot "..\lib\internal\AcrylicHostsModel.ps1"
+            $rendererPath = Join-Path $PSScriptRoot "..\lib\internal\AcrylicHostsRenderer.ps1"
             $moduleContent = Get-Content $modulePath -Raw
             $configContent = Get-Content $configPath -Raw
             $modelContent = Get-Content $modelPath -Raw
@@ -1643,7 +1643,7 @@ Export-ModuleMember -Function Resolve-DnsName
         }
 
         It "Retries Acrylic DNS resolution before reporting failure" {
-            $modulePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Diagnostics.ps1"
+            $modulePath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Diagnostics.ps1"
             $content = Get-Content $modulePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -1656,7 +1656,7 @@ Export-ModuleMember -Function Resolve-DnsName
         }
 
         It "Configures Acrylic to ignore upstream negative responses while keeping hosts policy enabled" {
-            $modulePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Config.ps1"
+            $modulePath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Config.ps1"
             $content = Get-Content $modulePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2155,10 +2155,10 @@ Export-ModuleMember -Function Resolve-DnsName
 
     Context "Split DNS for captive-portal domains" {
         It "Renders permanent split DNS for declared captive-portal domains" {
-            $configPath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Config.ps1"
-            $networkPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Network.ps1"
-            $commonModulePath = Join-Path $PSScriptRoot ".." "lib" "Common.psm1"
-            $dnsModulePath = Join-Path $PSScriptRoot ".." "lib" "DNS.psm1"
+            $configPath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Config.ps1"
+            $networkPath = Join-Path $PSScriptRoot "..\lib\internal\Common.Network.ps1"
+            $commonModulePath = Join-Path $PSScriptRoot "..\lib\Common.psm1"
+            $dnsModulePath = Join-Path $PSScriptRoot "..\lib\DNS.psm1"
 
             $configContent = Get-Content $configPath -Raw
             $networkContent = Get-Content $networkPath -Raw
@@ -2184,8 +2184,8 @@ Export-ModuleMember -Function Resolve-DnsName
         }
 
         It "Keeps the Firefox portal-detection hosts on the configured upstreams, not the split-DNS network resolver" {
-            $configPath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Config.ps1"
-            $catalogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Domains.Catalog.ps1"
+            $configPath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Config.ps1"
+            $catalogPath = Join-Path $PSScriptRoot "..\lib\internal\Common.Domains.Catalog.ps1"
             $configContent = Get-Content $configPath -Raw
             $catalogContent = Get-Content $catalogPath -Raw
 
@@ -2200,7 +2200,7 @@ Export-ModuleMember -Function Resolve-DnsName
         }
 
         It "Keeps declared portal domains off the configured upstreams when split DNS is active" {
-            $configPath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Config.ps1"
+            $configPath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Config.ps1"
             $configContent = Get-Content $configPath -Raw
 
             # Acrylic forwards to EVERY server whose mask matches and the first
@@ -2214,8 +2214,8 @@ Export-ModuleMember -Function Resolve-DnsName
         }
 
         It "Exposes Test-OpenPathSplitDnsActive as the split-DNS gate" {
-            $configPath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Config.ps1"
-            $dnsModulePath = Join-Path $PSScriptRoot ".." "lib" "DNS.psm1"
+            $configPath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Config.ps1"
+            $dnsModulePath = Join-Path $PSScriptRoot "..\lib\DNS.psm1"
             $configContent = Get-Content $configPath -Raw
             $dnsModuleContent = Get-Content $dnsModulePath -Raw
 
@@ -2224,7 +2224,7 @@ Export-ModuleMember -Function Resolve-DnsName
         }
 
         It "Reads the split-DNS upstream drift markers without crossing line endings" {
-            $configPath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Config.ps1"
+            $configPath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Config.ps1"
             $configContent = Get-Content $configPath -Raw
 
             # \s would swallow the LF that Set-AcrylicGlobalSetting writes after an
@@ -2239,8 +2239,8 @@ Export-ModuleMember -Function Resolve-DnsName
 
     Context "Protected mode restore" {
         It "Reasserts local DNS after browser policy work during whitelist apply" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Update.Script.Apply.ps1"
-            $reconcilerPath = Join-Path $PSScriptRoot ".." "lib" "internal" "EndpointStateReconciler.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\internal\Update.Script.Apply.ps1"
+            $reconcilerPath = Join-Path $PSScriptRoot "..\lib\internal\EndpointStateReconciler.ps1"
             $content = Get-Content $scriptPath -Raw
 
             . $reconcilerPath
@@ -2262,7 +2262,7 @@ Export-ModuleMember -Function Resolve-DnsName
             # the current whitelist when Acrylic hosts are generated, so wiping them
             # on fail-open only forces every class to relearn first visits (Linux
             # parity: the Linux agent never clears the overlay on disable).
-            $reconcilerPath = Join-Path $PSScriptRoot ".." "lib" "internal" "EndpointStateReconciler.ps1"
+            $reconcilerPath = Join-Path $PSScriptRoot "..\lib\internal\EndpointStateReconciler.ps1"
             . $reconcilerPath
 
             foreach ($mode in @('FailOpen', 'FailOpenMarkerOnly')) {

@@ -1,7 +1,7 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 
-    $modulePath = Join-Path $PSScriptRoot ".." "lib"
+    $modulePath = Join-Path $PSScriptRoot "..\lib"
     Import-Module "$modulePath\Browser.FirefoxConfig.psm1" -Force -Global -ErrorAction Stop
 }
 

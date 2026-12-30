@@ -106,7 +106,7 @@ function Start-TestWhitelistServer {
     $rootPath = Join-Path $env:TEMP ("openpath-whitelist-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $rootPath -Force | Out-Null
     $machineToken = 'test-machine-token'
-    $whitelistRelativePath = Join-Path 'w' $machineToken 'whitelist.txt'
+    $whitelistRelativePath = Join-Path 'w' "$machineToken\whitelist.txt"
 
     Set-TestWhitelistContent -RootPath $rootPath `
         -RelativePath $whitelistRelativePath `

@@ -8,7 +8,7 @@ if (-not (Get-Command Set-Service -ErrorAction SilentlyContinue)) { function glo
 if (-not (Get-Command Start-Service -ErrorAction SilentlyContinue)) { function global:Start-Service { param($Name, $ErrorAction) } }
 if (-not (Get-Command Remove-LocalGroupMember -ErrorAction SilentlyContinue)) { function global:Remove-LocalGroupMember { param($Group, $Member, $ErrorAction) } }
 
-$modulePath = Join-Path $PSScriptRoot ".." "lib"
+$modulePath = Join-Path $PSScriptRoot "..\lib"
 Get-Module AppControl | Remove-Module -Force -ErrorAction SilentlyContinue
 Import-Module "$modulePath\AppControl.psm1" -Force -Global -ErrorAction Stop
 Import-Module "$modulePath\AppControl.WindowsRuntime.psm1" -Force -Global -ErrorAction Stop
@@ -757,8 +757,16 @@ Describe "AppControl Module" {
 
         It 'reads the driver state from the service status enum, not localized sc.exe text' {
             Mock Get-Service { [pscustomobject]@{ Name = 'applockerfltr'; Status = 'Running' } } -ModuleName AppControl
-            Mock sc.exe { throw 'sc.exe query output is localized and must not be parsed' } -ModuleName AppControl
-            InModuleScope AppControl { Test-OpenPathAppLockerFilterDriverRunning } | Should -BeTrue
+            function global:sc.exe {
+                param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+                throw 'sc.exe query output is localized and must not be parsed'
+            }
+            try {
+                InModuleScope AppControl { Test-OpenPathAppLockerFilterDriverRunning } | Should -BeTrue
+            }
+            finally {
+                Remove-Item -Path Function:\sc.exe -ErrorAction SilentlyContinue
+            }
         }
 
         It 'reports a stopped driver' {
@@ -1121,7 +1129,7 @@ Describe "AppControl Module" {
         }
     }
     BeforeAll {
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Get-Module AppControl | Remove-Module -Force -ErrorAction SilentlyContinue
         Import-Module "$modulePath\AppControl.psm1" -Force -Global -ErrorAction Stop
         function global:Get-LocalGroup { throw 'not found' }
@@ -2073,7 +2081,7 @@ Describe "AppControl Module" {
         }
 
         It "Uses AppLocker rule Name attributes for active detection and removal" {
-            $moduleContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "AppControl.psm1") -Raw
+            $moduleContent = Get-Content (Join-Path $PSScriptRoot "..\lib\AppControl.psm1") -Raw
 
             $moduleContent | Should -Match '(?s)function Test-OpenPathFilePathRulePresent.*?Test-OpenPathAppLockerRuleManaged -Rule \$_'
             $moduleContent | Should -Match '(?s)function Test-OpenPathFilePublisherRulePresent.*?Test-OpenPathAppLockerRuleManaged -Rule \$_'
@@ -2085,7 +2093,7 @@ Describe "AppControl Module" {
         }
 
         It "Uses backup and validation when applying AppLocker policy" {
-            $moduleContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "AppControl.psm1") -Raw
+            $moduleContent = Get-Content (Join-Path $PSScriptRoot "..\lib\AppControl.psm1") -Raw
 
             Assert-ContentContainsAll -Content $moduleContent -Needles @(
                 'applocker-backup.xml',
@@ -4251,7 +4259,7 @@ Describe "Effective classroom mode in apply" -Tag 'AppControlShardB1' {
 
 Describe 'AppControl MDM channel apply, removal and health' -Tag 'AppControlShardB1' {
     BeforeAll {
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Get-Module AppControl | Remove-Module -Force -ErrorAction SilentlyContinue
         Import-Module "$modulePath\AppControl.psm1" -Force -Global -ErrorAction Stop
         foreach ($name in @('Test-AppLockerPolicy', 'Get-LocalGroup', 'Get-LocalGroupMember', 'Get-LocalUser', 'Get-LocalGroupMember')) {

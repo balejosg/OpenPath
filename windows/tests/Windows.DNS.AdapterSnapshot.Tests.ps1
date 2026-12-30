@@ -2,7 +2,7 @@ Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 
 Describe "DNS adapter snapshot leaf" {
     BeforeAll {
-        $script:LeafPath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.AdapterSnapshot.ps1"
+        $script:LeafPath = Join-Path $PSScriptRoot "..\lib\internal\DNS.AdapterSnapshot.ps1"
 
         $script:CreatedStubs = @()
         $stubs = @{

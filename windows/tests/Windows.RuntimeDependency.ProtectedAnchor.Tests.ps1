@@ -7,7 +7,7 @@
 
 Describe 'Runtime dependencies anchored on protected hosts' {
     BeforeAll {
-        $script:internalLib = Join-Path $PSScriptRoot '..' 'lib' 'internal'
+        $script:internalLib = Join-Path $PSScriptRoot '..\lib\internal'
         $script:previousOpenPathRoot = $script:OpenPathRoot
         $script:previousOverlayPath = $env:OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_PATH
 

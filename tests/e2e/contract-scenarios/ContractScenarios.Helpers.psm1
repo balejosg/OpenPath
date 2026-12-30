@@ -14,7 +14,7 @@
 # wins over Allow; with no OpenPath rule matching, the profile default
 # outbound action applies (Allow -- the transport floor is default-OFF, W-1b).
 
-$script:contractsRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..' 'contracts')).Path
+$script:contractsRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\contracts')).Path
 $script:scenariosRoot = Join-Path $script:contractsRoot 'scenarios'
 
 function Get-ContractScenarios {

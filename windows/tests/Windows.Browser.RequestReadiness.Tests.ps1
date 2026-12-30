@@ -1,7 +1,7 @@
 # OpenPath Windows browser request readiness tests
 
 Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
-$modulePath = Join-Path $PSScriptRoot ".." "lib"
+$modulePath = Join-Path $PSScriptRoot "..\lib"
 Import-Module "$modulePath\Browser.RequestReadiness.psm1" -Force -Global -ErrorAction Stop
 
 function global:New-ClassroomReadinessConfig {
@@ -51,7 +51,7 @@ function global:New-ChromiumUrlBlocklist {
 
 Describe "Browser Module - Request Readiness" {
     BeforeAll {
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Import-Module (Join-Path $modulePath "Browser.RequestReadiness.psm1") -Force -Global -ErrorAction Stop
         Import-Module (Join-Path $modulePath "Browser.ReadinessFacts.psm1") -Force -Global -ErrorAction Stop
     }

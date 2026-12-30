@@ -9,17 +9,17 @@ Describe "Installer" {
             param([Parameter(Mandatory = $true)][string]$Destination)
 
             foreach ($folder in @('install', 'internal')) {
-                $target = Join-Path $Destination 'lib' $folder
+                $target = Join-Path $Destination "lib\$folder"
                 New-Item -ItemType Directory -Path $target -Force | Out-Null
-                Copy-Item -Path (Join-Path $PSScriptRoot '..' 'lib' $folder '*.ps1') -Destination $target -Force
+                Copy-Item -Path (Join-Path $PSScriptRoot "..\lib\$folder\*.ps1") -Destination $target -Force
             }
-            return (Join-Path $Destination 'lib' 'install' 'Installer.Cleanup.ps1')
+            return (Join-Path $Destination 'lib\install\Installer.Cleanup.ps1')
         }
     }
 
     Context "Phase pipeline" {
         BeforeAll {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Plan.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Plan.ps1")
         }
 
         It "Builds the installer plan in execution order while preserving public parameter inputs" {
@@ -124,7 +124,7 @@ Describe "Installer" {
         }
 
         It "Writes phase durations next to the timed steps in the installer timing file" {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Progress.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Progress.ps1")
             $script:OpenPathInstallTimingRecords = @([pscustomobject]@{
                     name = 'acrylic'; status = 'success'; startedAt = '2026-12-16T10:00:00.0000000Z'
                     endedAt = '2026-12-16T10:00:01.0000000Z'; durationMs = 1000; durationSeconds = 1.0; error = $null
@@ -143,7 +143,7 @@ Describe "Installer" {
 
             Save-OpenPathInstallTiming -Path $timingPath
 
-            $records = @(Get-Content -LiteralPath $timingPath -Raw | ConvertFrom-Json)
+            $records = @((Get-Content -LiteralPath $timingPath -Raw | ConvertFrom-Json))
             @($records.name) | Should -Be @('acrylic', 'phase:runtime', 'phase:native-host')
             $runtime = $records | Where-Object name -eq 'phase:runtime'
             $runtime.kind | Should -Be 'phase'
@@ -155,7 +155,7 @@ Describe "Installer" {
         }
 
         It "Keeps Install-OpenPath public parameters compatible while using the phase pipeline helper" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -183,7 +183,7 @@ Describe "Installer" {
         }
 
         It "Executes representative installer phases through structured phase results" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
             $phaseNames = @(
                 'system-support',
@@ -210,7 +210,7 @@ Describe "Installer" {
         }
 
         It "Treats Acrylic service and configuration failures as fatal before local DNS" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -225,7 +225,7 @@ Describe "Installer" {
         }
 
         It "keeps Acrylic installer failure evidence at bounded operation phases" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             foreach ($phase in @(
@@ -239,7 +239,7 @@ Describe "Installer" {
         }
 
         It "Rolls back OpenPath-owned mutations through catchable installer failures delegating to Installer.Cleanup.ps1" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             # Install-OpenPath.ps1 must delegate exclusively to Installer.Cleanup.ps1 and not define its own orphaned Invoke-OpenPathInstallRollback
@@ -256,7 +256,7 @@ Describe "Installer" {
             $content | Should -Not -Match 'Assert-OpenPathInstallPhaseSucceeded[\s\S]*?exit 1'
 
             # Installer.Cleanup.ps1 is the sole canonical owner of Invoke-OpenPathInstallRollback and its cleanup steps
-            $cleanupPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1"
+            $cleanupPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1"
             $cleanupContent = Get-Content $cleanupPath -Raw
             Assert-ContentContainsAll -Content $cleanupContent -Needles @(
                 'function Invoke-OpenPathInstallRollback',
@@ -273,7 +273,7 @@ Describe "Installer" {
             )
 
             # Installer.Plan.ps1 is the canonical owner of phase assertions and the phase runner
-            $planPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Plan.ps1"
+            $planPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Plan.ps1"
             $planContent = Get-Content $planPath -Raw
             Assert-ContentContainsAll -Content $planContent -Needles @(
                 'function Assert-OpenPathInstallPhaseSucceeded',
@@ -284,7 +284,7 @@ Describe "Installer" {
         }
 
         It "Enforces that Install-OpenPath.ps1 does not duplicate phase runner functions" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             $content | Should -Not -Match '(?m)^\s*function\s+Invoke-OpenPathPlannedPhase\b'
@@ -294,8 +294,8 @@ Describe "Installer" {
         }
 
         It "Enforces that Install-OpenPath.ps1 does not duplicate Write-OpenPathInstallerFailureStatus" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
-            $runtimePath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
+            $runtimePath = Join-Path $PSScriptRoot "..\lib\install\Installer.Runtime.ps1"
             $content = Get-Content $scriptPath -Raw
             $runtimeContent = Get-Content $runtimePath -Raw
 
@@ -304,7 +304,7 @@ Describe "Installer" {
         }
 
         It "Enforces that Installer.Config.ps1 does not duplicate Write-OpenPathAtomicJsonFile" {
-            $configHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Config.ps1"
+            $configHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Config.ps1"
             $content = Get-Content $configHelperPath -Raw
 
             $content | Should -Not -Match '(?m)^\s*function\s+Write-OpenPathAtomicJsonFile\b'
@@ -421,8 +421,8 @@ Describe "Installer" {
         }
 
         It "Refuses full health and degrades when interrupted install reboot occurs with pending commitState" {
-            . (Join-Path $PSScriptRoot ".." "lib" "internal" "Watchdog.Runtime.ps1")
-            Import-Module (Join-Path $PSScriptRoot ".." "lib" "Browser.EnforcementStatus.psm1") -Force
+            . (Join-Path $PSScriptRoot "..\lib\internal\Watchdog.Runtime.ps1")
+            Import-Module (Join-Path $PSScriptRoot "..\lib\Browser.EnforcementStatus.psm1") -Force
 
             $interruptedConfig = [pscustomobject]@{
                 installState = 'installing'
@@ -491,12 +491,12 @@ Describe "Installer" {
 
     Context "Atomic configuration writes" {
         BeforeAll {
-            Import-Module (Join-Path $PSScriptRoot ".." "lib" "Common.psm1") -Force -Global -ErrorAction Stop
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Config.ps1")
+            Import-Module (Join-Path $PSScriptRoot "..\lib\Common.psm1") -Force -Global -ErrorAction Stop
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Config.ps1")
         }
 
         It "creates new JSON file atomically and creates parent directories" {
-            $testDir = Join-Path $TestDrive "atomic-create-test" "sub" "dir"
+            $testDir = Join-Path $TestDrive "atomic-create-test\sub\dir"
             $testFile = Join-Path $testDir "config.json"
             $data = [ordered]@{
                 installState = 'installing'
@@ -547,7 +547,7 @@ Describe "Installer" {
         }
 
         It "writes temporary files in the same directory as the target destination" {
-            $commonConfigPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Config.ps1"
+            $commonConfigPath = Join-Path $PSScriptRoot "..\lib\internal\Common.Config.ps1"
             $code = Get-Content $commonConfigPath -Raw
             $code | Should -Match '\$tempPath\s*=\s*"\$Path\.tmp\.'
             $code | Should -Match '\$backupPath\s*=\s*"\$Path\.bak\.'
@@ -598,7 +598,7 @@ Describe "Installer" {
         }
 
         It "does not implement non-atomic File.Copy or Copy-Item overwrite fallback" {
-            $commonConfigPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Config.ps1"
+            $commonConfigPath = Join-Path $PSScriptRoot "..\lib\internal\Common.Config.ps1"
             $code = Get-Content $commonConfigPath -Raw
             $code | Should -Not -Match '\[System\.IO\.File\]::Copy'
             $code | Should -Not -Match '\bCopy-Item\b'
@@ -651,7 +651,7 @@ Describe "Installer" {
 
     Context "Installer DNS engine step" {
         BeforeAll {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Runtime.ps1")
         }
 
         BeforeEach {
@@ -687,7 +687,7 @@ Describe "Installer" {
         }
 
         It "runs after the installation is marked complete and before the check list" {
-            $content = Get-Content (Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1") -Raw
+            $content = Get-Content (Join-Path $PSScriptRoot "..\Install-OpenPath.ps1") -Raw
             $summary = $content.Substring($content.IndexOf("Invoke-OpenPathPlannedPhase -Name 'summary'"))
 
             $step = $summary.IndexOf('Invoke-OpenPathInstallerDnsEngineStep')
@@ -702,9 +702,9 @@ Describe "Installer" {
         BeforeAll {
             # Same loading as Install-OpenPath.ps1: the AppControl module plus the
             # dot-sourced posture leaf that provides Get-OpenPathAppControlIntent.
-            Import-Module (Join-Path $PSScriptRoot ".." "lib" "AppControl.psm1") -Force -Global -ErrorAction Stop
-            . (Join-Path $PSScriptRoot ".." "lib" "internal" "AppControl.Posture.ps1")
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1")
+            Import-Module (Join-Path $PSScriptRoot "..\lib\AppControl.psm1") -Force -Global -ErrorAction Stop
+            . (Join-Path $PSScriptRoot "..\lib\internal\AppControl.Posture.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Runtime.ps1")
 
             function script:New-InstallerIntentRoot {
                 param([string]$Name, [AllowNull()][object]$InstalledConfig, [string]$DesiredState = '')
@@ -777,12 +777,12 @@ Describe "Installer" {
 
     Context "Installer lifecycle failure injection and rollback" {
         BeforeAll {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Plan.ps1")
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Config.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Plan.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Config.ps1")
             $script:cleanupPackageRoot = Join-Path $TestDrive 'lifecycle-package'
             . (Copy-OpenPathInstallerCleanupPackage -Destination $script:cleanupPackageRoot)
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1")
-            $script:stagedOwnerModulePath = Join-Path $script:cleanupPackageRoot 'lib' 'AppControl.psm1'
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Runtime.ps1")
+            $script:stagedOwnerModulePath = Join-Path $script:cleanupPackageRoot 'lib\AppControl.psm1'
         }
 
         BeforeEach {
@@ -1837,8 +1837,8 @@ exit `$installerExitCode
             $testDir = Join-Path $TestDrive "real-trap-pre-appcontrol-$([guid]::NewGuid().ToString('N'))"
             $evidenceDir = Join-Path $TestDrive "real-trap-pre-appcontrol-evidence-$([guid]::NewGuid().ToString('N'))"
             New-Item -ItemType Directory -Path $evidenceDir -Force | Out-Null
-            $installerPath = (Resolve-Path (Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1")).Path
-            $failureStatus = Join-Path $testDir "data" "failure-status"
+            $installerPath = (Resolve-Path (Join-Path $PSScriptRoot "..\Install-OpenPath.ps1")).Path
+            $failureStatus = Join-Path $testDir "data\failure-status"
             $childScript = New-OpenPathRealInstallerFailureChildScript -TestDir $testDir -InstallerPath $installerPath -FailureStatus $failureStatus -EvidenceDir $evidenceDir -FailurePhase 'scheduled-tasks'
             $childScriptPath = Join-Path $evidenceDir 'run-installer-test.ps1'
             Set-Content -LiteralPath $childScriptPath -Value $childScript -Encoding utf8
@@ -1860,8 +1860,8 @@ exit `$installerExitCode
             $testDir = Join-Path $TestDrive "real-trap-post-appcontrol-$([guid]::NewGuid().ToString('N'))"
             $evidenceDir = Join-Path $TestDrive "real-trap-post-appcontrol-evidence-$([guid]::NewGuid().ToString('N'))"
             New-Item -ItemType Directory -Path $evidenceDir -Force | Out-Null
-            $installerPath = (Resolve-Path (Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1")).Path
-            $failureStatus = Join-Path $testDir "data" "failure-status"
+            $installerPath = (Resolve-Path (Join-Path $PSScriptRoot "..\Install-OpenPath.ps1")).Path
+            $failureStatus = Join-Path $testDir "data\failure-status"
             $childScript = New-OpenPathRealInstallerFailureChildScript -TestDir $testDir -InstallerPath $installerPath -FailureStatus $failureStatus -EvidenceDir $evidenceDir -FailureAfterPhase 'app-control'
             $childScriptPath = Join-Path $evidenceDir 'run-installer-test.ps1'
             Set-Content -LiteralPath $childScriptPath -Value $childScript -Encoding utf8
@@ -1876,8 +1876,8 @@ exit `$installerExitCode
             $testDir = Join-Path $TestDrive "real-trap-summary-$([guid]::NewGuid().ToString('N'))"
             $evidenceDir = Join-Path $TestDrive "real-trap-summary-evidence-$([guid]::NewGuid().ToString('N'))"
             New-Item -ItemType Directory -Path $evidenceDir -Force | Out-Null
-            $installerPath = (Resolve-Path (Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1")).Path
-            $failureStatus = Join-Path $testDir "data" "failure-status"
+            $installerPath = (Resolve-Path (Join-Path $PSScriptRoot "..\Install-OpenPath.ps1")).Path
+            $failureStatus = Join-Path $testDir "data\failure-status"
             $childScript = New-OpenPathRealInstallerFailureChildScript -TestDir $testDir -InstallerPath $installerPath -FailureStatus $failureStatus -EvidenceDir $evidenceDir -FailureAfterPhase 'summary'
             $childScriptPath = Join-Path $evidenceDir 'run-installer-test.ps1'
             Set-Content -LiteralPath $childScriptPath -Value $childScript -Encoding utf8
@@ -1899,8 +1899,8 @@ exit `$installerExitCode
             $testDir = Join-Path $TestDrive "real-trap-firefox-$([guid]::NewGuid().ToString('N'))"
             $evidenceDir = Join-Path $TestDrive "real-trap-firefox-evidence-$([guid]::NewGuid().ToString('N'))"
             New-Item -ItemType Directory -Path $evidenceDir -Force | Out-Null
-            $installerPath = (Resolve-Path (Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1")).Path
-            $failureStatus = Join-Path $testDir "data" "failure-status"
+            $installerPath = (Resolve-Path (Join-Path $PSScriptRoot "..\Install-OpenPath.ps1")).Path
+            $failureStatus = Join-Path $testDir "data\failure-status"
             $childScript = New-OpenPathRealInstallerFailureChildScript -TestDir $testDir -InstallerPath $installerPath -FailureStatus $failureStatus -EvidenceDir $evidenceDir -FailurePhase 'firefox-managed-extension-ready'
             $childScriptPath = Join-Path $evidenceDir 'run-installer-test.ps1'
             Set-Content -LiteralPath $childScriptPath -Value $childScript -Encoding utf8
@@ -1914,12 +1914,12 @@ exit `$installerExitCode
 
     Context "ACL lockdown" {
         BeforeAll {
-            . (Join-Path $PSScriptRoot ".." "lib" "internal" "CapabilityStorage.ps1")
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Progress.ps1")
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\internal\CapabilityStorage.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Progress.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1")
         }
 
-        It "Keeps SYSTEM and Administrators able to traverse the restricted install tree" -Skip:($IsWindows -ne $true -or -not (Test-IsAdmin)) {
+        It "Keeps SYSTEM and Administrators able to traverse the restricted install tree" -Skip:($env:OS -ne 'Windows_NT' -or -not (Test-IsAdmin)) {
             $root = Join-Path $TestDrive "OpenPath-install-root"
 
             {
@@ -1949,7 +1949,7 @@ exit `$installerExitCode
         }
 
         It "Sets restrictive file permissions during installation" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -1959,7 +1959,7 @@ exit `$installerExitCode
         }
 
         It "Grants local users read access to staged browser extension artifacts" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -1970,7 +1970,7 @@ exit `$installerExitCode
         }
 
         It "Creates captive portal recovery queue and result directories with narrow ACLs" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -1984,7 +1984,7 @@ exit `$installerExitCode
         }
 
         It "Stages Firefox release assets beneath the user-readable browser-extension ACL root" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -1995,7 +1995,7 @@ exit `$installerExitCode
         }
 
         It "Drops Chromium extension artifacts staged by older installers" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2008,8 +2008,8 @@ exit `$installerExitCode
         }
 
         It "Stages Windows native host assets beneath the user-readable Firefox native directory" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
-            $catalogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "NativeHost.ArtifactCatalog.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
+            $catalogPath = Join-Path $PSScriptRoot "..\lib\internal\NativeHost.ArtifactCatalog.ps1"
             $content = Get-Content $scriptPath -Raw
 
             . $catalogPath
@@ -2045,7 +2045,7 @@ exit `$installerExitCode
         }
 
         It "Copies command wrappers into the installed scripts directory for later re-registration" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2061,7 +2061,7 @@ exit `$installerExitCode
         }
 
         It "Requires the update recovery and health gate scripts inside the required script list" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $content = Get-Content $scriptPath -Raw
             $listStart = $content.IndexOf('$requiredScriptFiles = @(')
             $listEnd = $content.IndexOf(')', $listStart)
@@ -2074,7 +2074,7 @@ exit `$installerExitCode
         }
 
         It "Stages installer helpers so installed reinstall entrypoints remain runnable" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2086,7 +2086,7 @@ exit `$installerExitCode
         }
 
         It "Registers Firefox native messaging host in both 64-bit and WOW6432Node registry views" {
-            $nativeHostModulePath = Join-Path $PSScriptRoot ".." "lib" "Browser.FirefoxNativeHost.psm1"
+            $nativeHostModulePath = Join-Path $PSScriptRoot "..\lib\Browser.FirefoxNativeHost.psm1"
             $content = Get-Content $nativeHostModulePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2098,7 +2098,7 @@ exit `$installerExitCode
         }
 
         It "Uses braced interpolation for SourceRoot error messages before a colon" {
-            $nativeHostModulePath = Join-Path $PSScriptRoot ".." "lib" "Browser.FirefoxNativeHost.psm1"
+            $nativeHostModulePath = Join-Path $PSScriptRoot "..\lib\Browser.FirefoxNativeHost.psm1"
             $content = Get-Content $nativeHostModulePath -Raw
 
             $content.Contains('Firefox native host artifacts not found in ${SourceRoot}:') | Should -BeTrue
@@ -2106,8 +2106,8 @@ exit `$installerExitCode
         }
 
         It "Skips registry deletion when Firefox native host keys are already absent in the shared browser helpers" {
-            $browserCommonModulePath = Join-Path $PSScriptRoot ".." "lib" "Browser.Common.psm1"
-            $nativeHostModulePath = Join-Path $PSScriptRoot ".." "lib" "Browser.FirefoxNativeHost.psm1"
+            $browserCommonModulePath = Join-Path $PSScriptRoot "..\lib\Browser.Common.psm1"
+            $nativeHostModulePath = Join-Path $PSScriptRoot "..\lib\Browser.FirefoxNativeHost.psm1"
             $browserCommonContent = Get-Content $browserCommonModulePath -Raw
             $nativeHostContent = Get-Content $nativeHostModulePath -Raw
 
@@ -2124,7 +2124,7 @@ exit `$installerExitCode
         }
 
         It "Falls back to the staged native host directory during re-registration after self-update" {
-            $nativeHostModulePath = Join-Path $PSScriptRoot ".." "lib" "Browser.FirefoxNativeHost.psm1"
+            $nativeHostModulePath = Join-Path $PSScriptRoot "..\lib\Browser.FirefoxNativeHost.psm1"
             $content = Get-Content $nativeHostModulePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2137,7 +2137,7 @@ exit `$installerExitCode
 
     Context "Source path validation" {
         It "Validates modules exist before copying" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2149,8 +2149,8 @@ exit `$installerExitCode
 
     Context "Checkpoint defaults" {
         It "Configures checkpoint rollback defaults during install" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
-            $configHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Config.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
+            $configHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Config.ps1"
             $content = Get-Content $scriptPath -Raw
             $configHelper = Get-Content $configHelperPath -Raw
 
@@ -2174,8 +2174,8 @@ exit `$installerExitCode
 
     Context "Enrollment extraction" {
         It "Uses Enroll-Machine script for classroom registration" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Enrollment.ps1"
-            $enrollScriptPath = Join-Path $PSScriptRoot ".." "scripts" "Enroll-Machine.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Enrollment.ps1"
+            $enrollScriptPath = Join-Path $PSScriptRoot "..\scripts\Enroll-Machine.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Test-Path $enrollScriptPath | Should -BeTrue
@@ -2189,7 +2189,7 @@ exit `$installerExitCode
 
     Context "Enrollment argument forwarding" {
         It "Uses named parameter splatting for classroom registration" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Enrollment.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Enrollment.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2203,7 +2203,7 @@ exit `$installerExitCode
 
     Context "Unattended enrollment support" {
         It "Supports enrollment-token unattended parameters in installer" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2217,20 +2217,20 @@ exit `$installerExitCode
         }
 
         It "Does not offer Chromium extension store guidance" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
-            $configHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Config.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
+            $configHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Config.ps1"
             $content = Get-Content $scriptPath -Raw
             $configHelper = Get-Content $configHelperPath -Raw
 
             $content | Should -Not -Match 'ExtensionStoreUrl'
             $content.Contains('Installer.ChromiumGuidance.ps1') | Should -BeFalse
             $configHelper | Should -Not -Match 'ExtensionStoreUrl'
-            Test-Path (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.ChromiumGuidance.ps1") | Should -BeFalse
+            Test-Path (Join-Path $PSScriptRoot "..\lib\install\Installer.ChromiumGuidance.ps1") | Should -BeFalse
         }
 
         It "Supports managed browser boundary and cleanup installer options" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
-            $configHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Config.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
+            $configHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Config.ps1"
             $content = Get-Content $scriptPath -Raw
             $configHelper = Get-Content $configHelperPath -Raw
 
@@ -2256,8 +2256,8 @@ exit `$installerExitCode
         }
 
         It "Exposes explicit strict profile and approved catalog installer options" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
-            $configHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Config.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
+            $configHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Config.ps1"
             $content = Get-Content $scriptPath -Raw
             $configHelper = Get-Content $configHelperPath -Raw
 
@@ -2279,8 +2279,8 @@ exit `$installerExitCode
         }
 
         It "Persists managed browser boundary and cleanup mode in installer config" {
-            $firewallCatalogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Firewall.Catalog.ps1"
-            $configHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Config.ps1"
+            $firewallCatalogPath = Join-Path $PSScriptRoot "..\lib\internal\Firewall.Catalog.ps1"
+            $configHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Config.ps1"
             . $firewallCatalogPath
             . $configHelperPath
 
@@ -2297,8 +2297,8 @@ exit `$installerExitCode
         }
 
         It "Persists strict profile and approved catalog in installer config" {
-            $firewallCatalogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Firewall.Catalog.ps1"
-            $configHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Config.ps1"
+            $firewallCatalogPath = Join-Path $PSScriptRoot "..\lib\internal\Firewall.Catalog.ps1"
+            $configHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Config.ps1"
             . $firewallCatalogPath
             . $configHelperPath
             $catalog = [pscustomobject]@{ schemaVersion = 1; applications = @() }
@@ -2316,8 +2316,8 @@ exit `$installerExitCode
         }
 
         It "Defaults browser cleanup to report-only in installer config" {
-            $firewallCatalogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Firewall.Catalog.ps1"
-            $configHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Config.ps1"
+            $firewallCatalogPath = Join-Path $PSScriptRoot "..\lib\internal\Firewall.Catalog.ps1"
+            $configHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Config.ps1"
             . $firewallCatalogPath
             . $configHelperPath
 
@@ -2331,7 +2331,7 @@ exit `$installerExitCode
         }
 
         It "Defaults classroom unattended installs to managed browser boundary enforcement" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2344,8 +2344,8 @@ exit `$installerExitCode
 
     Context "Enrollment before first update" {
         It "Allows enrollment-mode config to start without a whitelist URL" {
-            $firewallCatalogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Firewall.Catalog.ps1"
-            $configHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Config.ps1"
+            $firewallCatalogPath = Join-Path $PSScriptRoot "..\lib\internal\Firewall.Catalog.ps1"
+            $configHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Config.ps1"
             . $firewallCatalogPath
             . $configHelperPath
 
@@ -2362,7 +2362,7 @@ exit `$installerExitCode
         }
 
         It "Registers Firefox native host after enrollment produces complete request setup" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2377,7 +2377,7 @@ exit `$installerExitCode
         }
 
         It "Defers local DNS activation until remote bootstrap can write Acrylic hosts" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2395,7 +2395,7 @@ exit `$installerExitCode
         }
 
         It "Fails unattended classroom installs when enrollment or native host registration is incomplete" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2408,8 +2408,8 @@ exit `$installerExitCode
         }
 
         It "Fails ClassroomPath installs when Firefox managed extension policy is not ready" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
-            $browserModulePath = Join-Path $PSScriptRoot ".." "lib" "Browser.psm1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
+            $browserModulePath = Join-Path $PSScriptRoot "..\lib\Browser.psm1"
             $content = Get-Content $scriptPath -Raw
             $browserModule = Get-Content $browserModulePath -Raw
 
@@ -2430,7 +2430,7 @@ exit `$installerExitCode
         }
 
         It "Restores installer config after first-update rollback before Firefox readiness" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2443,15 +2443,15 @@ exit `$installerExitCode
         }
 
         It "Exits successfully after writing the installer summary" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             $content | Should -Match 'Write-OpenPathInstallerSummary[\s\S]*exit 0'
         }
 
         It "Skips first update when classroom registration fails" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
-            $runtimeHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
+            $runtimeHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Runtime.ps1"
             $content = Get-Content $scriptPath -Raw
             $runtimeHelper = Get-Content $runtimeHelperPath -Raw
 
@@ -2467,7 +2467,7 @@ exit `$installerExitCode
         }
 
         It "Runs the first update in a subprocess so retryable update failures do not exit the installer" {
-            $runtimeHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1"
+            $runtimeHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Runtime.ps1"
             $runtimeHelper = Get-Content $runtimeHelperPath -Raw
 
             Assert-ContentContainsAll -Content $runtimeHelper -Needles @(
@@ -2480,7 +2480,7 @@ exit `$installerExitCode
         }
 
         It "Fails closed when browser policy spec is missing from installer runtime" {
-            $stagingHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $stagingHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $stagingHelper = Get-Content $stagingHelperPath -Raw
 
             Assert-ContentContainsAll -Content $stagingHelper -Needles @(
@@ -2493,7 +2493,7 @@ exit `$installerExitCode
         }
 
         It "Allows optional summary fields to be empty" {
-            $runtimeHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1"
+            $runtimeHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Runtime.ps1"
             $runtimeHelper = Get-Content $runtimeHelperPath -Raw
 
             Assert-ContentContainsAll -Content $runtimeHelper -Needles @(
@@ -2508,7 +2508,7 @@ exit `$installerExitCode
         }
 
         It "Warns when classroom installs finish without enrollment" {
-            $runtimeHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1"
+            $runtimeHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Runtime.ps1"
             $runtimeHelper = Get-Content $runtimeHelperPath -Raw
 
             Assert-ContentContainsAll -Content $runtimeHelper -Needles @(
@@ -2521,14 +2521,14 @@ exit `$installerExitCode
 
     Context "Operational script installation" {
         It "Copies OpenPath.ps1 and Rotate-Token.ps1 into install root" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $content = Get-Content $scriptPath -Raw
 
             $content.Contains("'OpenPath.ps1', 'Rotate-Token.ps1'") | Should -BeTrue
         }
 
         It "Stages internal PowerShell helpers alongside lib modules" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2541,7 +2541,7 @@ exit `$installerExitCode
 
     Context "Pre-install validation integration" {
         It "Runs pre-install validation by default and supports SkipPreflight" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2552,9 +2552,29 @@ exit `$installerExitCode
             $content.Contains('tests\Pre-Install-Validation.ps1') | Should -BeFalse
         }
 
+        It "Passes the network adapter check with a single up adapter" {
+            $preInstallPath = (Resolve-Path (Join-Path $PSScriptRoot "..\scripts\Pre-Install-Validation.ps1")).Path
+            $hostExe = (Get-Process -Id $PID).Path
+            $wrapperPath = Join-Path $TestDrive ('preinstall-' + [guid]::NewGuid().ToString('N') + '.ps1')
+            $escapedPreInstall = $preInstallPath.Replace("'", "''")
+            $wrapper = @"
+function global:Get-Service { [CmdletBinding()] param([string]`$Name) [pscustomobject]@{ Status = 'Running' } }
+function global:Get-NetAdapter { [pscustomobject]@{ Name = 'Ethernet'; Status = 'Up' } }
+function global:Resolve-DnsName { [CmdletBinding()] param([string]`$Name, [string]`$Type) [pscustomobject]@{ IPAddress = '1.1.1.1' } }
+function global:Get-Command { [CmdletBinding()] param([Parameter(Position=0)][string]`$Name) if (`$Name -eq 'choco') { return `$null } Microsoft.PowerShell.Core\Get-Command @PSBoundParameters }
+function global:Get-PSDrive { param([string]`$Name) [pscustomobject]@{ Free = [double](10GB) } }
+& '$escapedPreInstall'
+"@
+            Set-Content -LiteralPath $wrapperPath -Value $wrapper -Encoding UTF8
+            $output = @(& $hostExe -NoProfile -File $wrapperPath 2>&1 | ForEach-Object { [string]$_ })
+            $text = $output -join "`n"
+            $text | Should -Match '\[PASS\] Network adapter present'
+            $text | Should -Not -Match '\[WARN\] Network adapter present'
+        }
+
         It "Uses SkipPreflight in Windows CI harnesses that install inside constrained runner environments" {
-            $windowsE2EPath = Join-Path $PSScriptRoot ".." ".." "tests" "e2e" "ci" "run-windows-e2e.ps1"
-            $windowsStudentPath = Join-Path $PSScriptRoot ".." ".." "tests" "e2e" "ci" "run-windows-student-flow.ps1"
+            $windowsE2EPath = Join-Path $PSScriptRoot "..\..\tests\e2e\ci\run-windows-e2e.ps1"
+            $windowsStudentPath = Join-Path $PSScriptRoot "..\..\tests\e2e\ci\run-windows-student-flow.ps1"
             $windowsE2EContent = Get-Content $windowsE2EPath -Raw
             $windowsStudentContent = Get-Content $windowsStudentPath -Raw
 
@@ -2565,9 +2585,9 @@ exit `$installerExitCode
 
     Context "Quiet progress output" {
         It "Uses PowerShell verbose semantics and progress helpers for installer output" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
-            $progressHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Progress.ps1"
+            $progressHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Progress.ps1"
             $progressHelper = Get-Content $progressHelperPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2586,14 +2606,14 @@ exit `$installerExitCode
         }
 
         It "Does not emit empty verbose installer messages during classroom enrollment" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             $content.Contains('Write-InstallerVerbose ""') | Should -BeFalse
         }
 
         It "Keeps redirected progress silent and centralizes installer output levels" {
-            $progressHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Progress.ps1"
+            $progressHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Progress.ps1"
             $progressHelper = Get-Content $progressHelperPath -Raw
 
             Assert-ContentContainsAll -Content $progressHelper -Needles @(
@@ -2608,7 +2628,7 @@ exit `$installerExitCode
         }
 
         It "Suppresses non-error installer output by default" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2624,7 +2644,7 @@ exit `$installerExitCode
         }
 
         It "Keeps the PowerShell progress bar available in normal installer runs" {
-            $progressHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Progress.ps1"
+            $progressHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Progress.ps1"
             $progressHelper = Get-Content $progressHelperPath -Raw
             $showProgressFunction = [regex]::Match(
                 $progressHelper,
@@ -2637,8 +2657,8 @@ exit `$installerExitCode
         }
 
         It "Keeps enrollment script host output quiet during normal installer enrollment" {
-            $enrollmentHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Enrollment.ps1"
-            $enrollScriptPath = Join-Path $PSScriptRoot ".." "scripts" "Enroll-Machine.ps1"
+            $enrollmentHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Enrollment.ps1"
+            $enrollScriptPath = Join-Path $PSScriptRoot "..\scripts\Enroll-Machine.ps1"
             $enrollmentHelper = Get-Content $enrollmentHelperPath -Raw
             $enrollScript = Get-Content $enrollScriptPath -Raw
 
@@ -2657,7 +2677,7 @@ exit `$installerExitCode
         }
 
         It "Suppresses non-error module logs during quiet installer runs" {
-            $commonSystemPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Common.System.ps1"
+            $commonSystemPath = Join-Path $PSScriptRoot "..\lib\internal\Common.System.ps1"
             $commonSystem = Get-Content $commonSystemPath -Raw
 
             $commonSystem | Should -Match 'if \(\$env:OPENPATH_QUIET_INSTALL -eq ''1'' -and \$Level -ne "ERROR"\)'
@@ -2665,7 +2685,7 @@ exit `$installerExitCode
         }
 
         It "Downloads Acrylic without curl progress in quiet installer runs" {
-            $acrylicInstallPath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Install.ps1"
+            $acrylicInstallPath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Install.ps1"
             $acrylicInstall = Get-Content $acrylicInstallPath -Raw
 
             $acrylicInstall | Should -Match '& \$curl\.Source -fL -sS --retry 3 --retry-delay 2'
@@ -2673,10 +2693,10 @@ exit `$installerExitCode
 
         It "Routes non-fatal installer messages through warning or verbose-only helpers" {
             $installHelperPaths = @(
-                (Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"),
-                (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Enrollment.ps1"),
-                (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1"),
-                (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1")
+                (Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"),
+                (Join-Path $PSScriptRoot "..\lib\install\Installer.Enrollment.ps1"),
+                (Join-Path $PSScriptRoot "..\lib\install\Installer.Runtime.ps1"),
+                (Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1")
             )
 
             foreach ($helperPath in $installHelperPaths) {
@@ -2687,7 +2707,7 @@ exit `$installerExitCode
         }
 
         It "Supports WhatIf and distinguishes browser cleanup from enforcement" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2702,9 +2722,9 @@ exit `$installerExitCode
 
     Context "Primary DNS detection" {
         It "Uses an installer helper instead of indexing directly into adapter DNS arrays" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
-            $dnsHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Dns.ps1"
+            $dnsHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Dns.ps1"
             $dnsHelper = Get-Content $dnsHelperPath -Raw
 
             $content.Contains('Installer.Dns.ps1') | Should -BeTrue
@@ -2717,7 +2737,7 @@ exit `$installerExitCode
         }
 
         It "Does not mutate adapter DNS during remote bootstrap WhatIf" {
-            $dnsHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Dns.ps1"
+            $dnsHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Dns.ps1"
             . $dnsHelperPath
 
             $script:setDnsCalls = 0
@@ -2782,7 +2802,7 @@ exit `$installerExitCode
 
     Context "Original DNS snapshot capture" {
         It "Writes the v3 snapshot with per-adapter origin from the registry" {
-            $dnsHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Dns.ps1"
+            $dnsHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Dns.ps1"
             . $dnsHelperPath
 
             $script:installerSnapshotRoot = Join-Path $TestDrive 'installer-v3'
@@ -2835,9 +2855,9 @@ exit `$installerExitCode
 
     Context "DNS probe guidance" {
         It "Derives the suggested nslookup domain from the shared probe list" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
-            $runtimeHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1"
+            $runtimeHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Runtime.ps1"
             $runtimeHelper = Get-Content $runtimeHelperPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2853,7 +2873,7 @@ exit `$installerExitCode
         }
 
         It "Does not fail the installer summary when the firewall helper is unavailable" {
-            $runtimeHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1"
+            $runtimeHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Runtime.ps1"
 
             function Test-AcrylicInstalled { return $true }
             function Test-DNSResolution { return $true }
@@ -2868,7 +2888,7 @@ exit `$installerExitCode
         }
 
         It "Imports runtime modules globally for dot-sourced installer helpers" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2886,9 +2906,9 @@ exit `$installerExitCode
         }
 
         It "Keeps deferred enrollment save failures diagnosable without exposing state" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
-            $offlinePath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Offline.ps1"
+            $offlinePath = Join-Path $PSScriptRoot "..\lib\install\Installer.Offline.ps1"
             $offlineContent = Get-Content $offlinePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2906,7 +2926,7 @@ exit `$installerExitCode
         }
 
         It "Classifies pending ACL failures without exposing raw exception data" {
-            $offlinePath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Offline.ps1"
+            $offlinePath = Join-Path $PSScriptRoot "..\lib\install\Installer.Offline.ps1"
             $content = Get-Content $offlinePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2921,7 +2941,7 @@ exit `$installerExitCode
         }
 
         It "Loads the installer cleanup helper before install steps can mutate an existing runtime" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -2945,7 +2965,7 @@ exit `$installerExitCode
         }
 
         It "Stages the advertised uninstaller into the installed root" {
-            $stagingPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $stagingPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $content = Get-Content $stagingPath -Raw
 
             $content | Should -Match '\$rootScripts\s*=\s*@\(''OpenPath\.ps1'',\s*''Rotate-Token\.ps1'',\s*''Uninstall-OpenPath\.ps1''\)'
@@ -2953,7 +2973,7 @@ exit `$installerExitCode
         }
 
         It "Stages the prebuilt openpathd and its metadata into the installed root" {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1")
             function Write-InstallerVerbose { param($Message) }
             function Write-InstallerWarning { param($Message) }
 
@@ -2961,9 +2981,9 @@ exit `$installerExitCode
             $windows = Join-Path $package 'windows'
             New-Item -ItemType Directory -Path $windows -Force | Out-Null
             foreach ($name in 'lib', 'scripts') {
-                Copy-Item -LiteralPath (Join-Path $PSScriptRoot ".." $name) -Destination $windows -Recurse -Force
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\$name") -Destination $windows -Recurse -Force
             }
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot ".." ".." "runtime") -Destination $package -Recurse -Force
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\..\runtime") -Destination $package -Recurse -Force
             $prebuilt = Join-Path $windows 'agent\prebuilt'
             New-Item -ItemType Directory -Path $prebuilt -Force | Out-Null
             Set-Content -LiteralPath (Join-Path $prebuilt 'openpathd.exe') -Value 'binary' -Encoding ASCII
@@ -2984,7 +3004,7 @@ exit `$installerExitCode
             @{ Engine = 'openpathd'; CheckName = 'openpathd DNS' },
             @{ Engine = 'acrylic'; CheckName = 'Acrylic DNS' }
         ) {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Runtime.ps1")
             $script:checkEngine = $Engine
             function Get-OpenPathDnsEngineState { [pscustomobject]@{ ActiveEngine = $script:checkEngine } }
             function Get-Service { param($Name, $ErrorAction) [pscustomobject]@{ Name = $Name; Status = 'Running' } }
@@ -2999,7 +3019,7 @@ exit `$installerExitCode
         }
 
         It "Skips blank preflight validation lines before reporting installer errors" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             $content | Should -Match '\$validationOutput\s*\|\s*Where-Object\s*\{\s*-not\s*\[string\]::IsNullOrWhiteSpace\(\$_\)\s*\}\s*\|\s*ForEach-Object\s*\{\s*Write-InstallerError\s+"\$_"\s*\}'
@@ -3009,7 +3029,7 @@ exit `$installerExitCode
             # The extension-filtered lib copy skips data files; without the key the
             # canary verifier rejects every signed release (fresh enrollments never
             # leave the stable build).
-            $stagingPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $stagingPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $content = Get-Content $stagingPath -Raw
 
             $content | Should -Match '(?s)function Copy-OpenPathInstallerRuntime.*?lib\\agent-release-public-key\.xml.*?Copy-Item.*?\$OpenPathRoot\\lib\\'
@@ -3017,7 +3037,7 @@ exit `$installerExitCode
         }
 
         It "Defines reinstall cleanup as full OpenPath removal while preserving Acrylic and logs" {
-            $cleanupHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1"
+            $cleanupHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1"
             Test-Path $cleanupHelperPath | Should -BeTrue
             $cleanupHelper = Get-Content $cleanupHelperPath -Raw
 
@@ -3041,7 +3061,7 @@ exit `$installerExitCode
         }
 
         It "Reads installer config values through the dictionary returned by the config helper" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -3057,15 +3077,15 @@ exit `$installerExitCode
         }
 
         It "Removes stale OpenPath AppLocker rules when managed browser boundary is disabled" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             $content | Should -Match '(?s)if \(\$enableNonAdminAppControl\).*?\$script:OpenPathAppControlCommands\.Set.*?else \{.*?\$script:OpenPathAppControlCommands\.Remove.*?-Confirm:\$false.*?Managed browser boundary disabled; AppLocker boundary not applied'
         }
 
         It "Syncs the restricted group before applying AppControl in the app-control phase" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
-            $content = Get-Content (Join-Path $PSScriptRoot ".." "lib" "AppControl.psm1") -Raw
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
+            $content = Get-Content (Join-Path $PSScriptRoot "..\lib\AppControl.psm1") -Raw
 
             $content | Should -Match '(?s)Enter-OpenPathAppControlTransaction.*?Sync-OpenPathRestrictedGroup\s+-CreateIfMissing \$true'
             $syncIndex = [regex]::Match(
@@ -3078,14 +3098,14 @@ exit `$installerExitCode
         }
 
         It "Fails the app-control phase when restricted group sync returns false" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "lib" "AppControl.psm1"
+            $scriptPath = Join-Path $PSScriptRoot "..\lib\AppControl.psm1"
             $content = Get-Content $scriptPath -Raw
 
             $content | Should -Match '(?s)if \(-not \(Sync-OpenPathRestrictedGroup\s+-CreateIfMissing \$true\s+-DiagnosticStatusPath \$DiagnosticStatusPath\)\) \{.*?throw ''appcontrol_restricted_group_sync_failed'''
         }
 
         It "Fails the app-control phase when required AppControl cannot be applied and validated" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             $content | Should -Match "\$phaseResult = Invoke-OpenPathPlannedPhase -Name 'app-control'"
@@ -3099,8 +3119,8 @@ exit `$installerExitCode
 
     Context "SSE bootstrap" {
         It "Starts the SSE listener only after enrollment and first update can provide request config" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
-            $runtimeHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Runtime.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
+            $runtimeHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Runtime.ps1"
             $content = Get-Content $scriptPath -Raw
             $runtimeHelper = Get-Content $runtimeHelperPath -Raw
 
@@ -3124,7 +3144,7 @@ exit `$installerExitCode
     Context "Firefox readiness phase after a forced policy refresh" {
         BeforeAll {
             function Get-OpenPathReadinessPhaseAction {
-                $installerPath = Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1"
+                $installerPath = Join-Path $PSScriptRoot "..\Install-OpenPath.ps1"
                 $ast = [System.Management.Automation.Language.Parser]::ParseFile($installerPath, [ref]$null, [ref]$null)
                 $call = $ast.Find({
                         param($node)
@@ -3225,7 +3245,7 @@ exit `$installerExitCode
         }
 
         It "Browser.psm1 exports the policy refresh and Firefox removal commands the installer consumes" {
-            $browserModule = Get-Content (Join-Path $PSScriptRoot ".." "lib" "Browser.psm1") -Raw
+            $browserModule = Get-Content (Join-Path $PSScriptRoot "..\lib\Browser.psm1") -Raw
             $exportBlock = [regex]::Match($browserModule, '(?s)Export-ModuleMember -Function @\((.*?)\r?\n\)').Groups[1].Value
             foreach ($name in 'Invoke-OpenPathPolicyRefresh', 'Remove-OpenPathFirefoxMachineExtensionPolicy', 'Get-OpenPathPolicyValueOwner', 'Remove-BrowserPolicy') {
                 $exportBlock | Should -Match "'$name'"
@@ -3233,16 +3253,16 @@ exit `$installerExitCode
         }
 
         It "Wires the refresh immediately before the readiness check in the installer source" {
-            $content = Get-Content (Join-Path $PSScriptRoot ".." "Install-OpenPath.ps1") -Raw
+            $content = Get-Content (Join-Path $PSScriptRoot "..\Install-OpenPath.ps1") -Raw
             $content | Should -Match '(?s)Invoke-OpenPathPolicyRefresh -Force -TimeoutSeconds 120.*Test-OpenPathFirefoxManagedExtensionReady -Config \$firefoxReadyConfig'
         }
     }
 
     Context "Update browser policy config handoff" {
         It "Passes the already loaded update config into browser policy application" {
-            $applyPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Update.Script.Apply.ps1"
-            $browserPath = Join-Path $PSScriptRoot ".." "lib" "Browser.psm1"
-            $reconcilerPath = Join-Path $PSScriptRoot ".." "lib" "internal" "EndpointStateReconciler.ps1"
+            $applyPath = Join-Path $PSScriptRoot "..\lib\internal\Update.Script.Apply.ps1"
+            $browserPath = Join-Path $PSScriptRoot "..\lib\Browser.psm1"
+            $reconcilerPath = Join-Path $PSScriptRoot "..\lib\internal\EndpointStateReconciler.ps1"
             $applyContent = Get-Content $applyPath -Raw
             $browserContent = Get-Content $browserPath -Raw
             $reconcilerContent = Get-Content $reconcilerPath -Raw
@@ -3267,8 +3287,8 @@ exit `$installerExitCode
 Describe "Uninstaller" {
     Context "Running task cleanup" {
         It "Stops scheduled tasks and OpenPath-rooted processes before removing installed files" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
-            $leafPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.ProcessesAndTasks.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
+            $leafPath = Join-Path $PSScriptRoot "..\lib\internal\Cleanup.ProcessesAndTasks.ps1"
             $content = Get-Content $scriptPath -Raw
             $leafContent = Get-Content $leafPath -Raw
 
@@ -3294,9 +3314,9 @@ Describe "Uninstaller" {
             if (-not (Get-Command -Name 'Get-CimInstance' -ErrorAction SilentlyContinue)) {
                 function global:Get-CimInstance { param([string]$ClassName, [string]$Filter) }
             }
-            $script:serviceLeafPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.ProcessesAndTasks.ps1"
+            $script:serviceLeafPath = Join-Path $PSScriptRoot "..\lib\internal\Cleanup.ProcessesAndTasks.ps1"
             . $script:serviceLeafPath
-            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OpenPathAcrylicService' }, $true) | Select-Object -First 1
             . ([scriptblock]::Create($fn.Extent.Text))
@@ -3311,7 +3331,7 @@ Describe "Uninstaller" {
         }
 
         It "Deletes the Acrylic service without waiting for the /UNINSTALL helper" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
             $leafContent = Get-Content $script:serviceLeafPath -Raw
 
@@ -3361,8 +3381,8 @@ Describe "Uninstaller" {
 
     Context "Firefox native host cleanup" {
         It "Removes Firefox native messaging registry entries and staged host artifacts" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
-            $leafPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.Artifacts.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
+            $leafPath = Join-Path $PSScriptRoot "..\lib\internal\Cleanup.Artifacts.ps1"
             $content = Get-Content $scriptPath -Raw
             $leafContent = Get-Content $leafPath -Raw
 
@@ -3381,7 +3401,7 @@ Describe "Uninstaller" {
         }
 
         It "Skips registry deletion when Firefox native host keys are already absent" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -3397,7 +3417,7 @@ Describe "Uninstaller" {
 
     Context 'Phase plan coverage (Phase 8)' {
         BeforeAll {
-            . (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Plan.ps1')
+            . (Join-Path $PSScriptRoot '..\lib\install\Installer.Plan.ps1')
         }
 
         It 'Only invokes install phases that exist in the install plan' {
@@ -3407,7 +3427,7 @@ Describe "Uninstaller" {
             # A warning phase that is not declared in the plan makes
             # Get-OpenPathInstallPhaseFromPlan throw after the summary has been
             # written, which turns a completed install into a failed one.
-            $installerText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'Install-OpenPath.ps1') -Raw
+            $installerText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\Install-OpenPath.ps1') -Raw
             $usedPhases = @(
                 [regex]::Matches($installerText, "Invoke-OpenPathPlanned(?:Warning)?Phase\s+-Name\s+'([^']+)'") |
                     ForEach-Object { [string]$_.Groups[1].Value } |
@@ -3422,8 +3442,8 @@ Describe "Uninstaller" {
 
     Context 'Privacy notice (Phase 8b R5)' {
         BeforeAll {
-            . (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Plan.ps1')
-            . (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Runtime.ps1')
+            . (Join-Path $PSScriptRoot '..\lib\install\Installer.Plan.ps1')
+            . (Join-Path $PSScriptRoot '..\lib\install\Installer.Runtime.ps1')
         }
 
         It 'Describes every transfer and the configured server without leaking the token' {
@@ -3473,11 +3493,11 @@ Describe "Uninstaller" {
             $phaseNames.IndexOf('privacy-notice') | Should -BeGreaterThan $phaseNames.IndexOf('summary')
             $phaseNames.IndexOf('privacy-notice') | Should -BeLessThan $phaseNames.IndexOf('sac-native-host-notice')
 
-            $installerText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'Install-OpenPath.ps1') -Raw
+            $installerText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\Install-OpenPath.ps1') -Raw
             $installerText | Should -Match "Invoke-OpenPathPlannedWarningPhase -Name 'privacy-notice'"
 
             # Interactive display plus the persistent product log for silent installs.
-            $runtimeText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Runtime.ps1') -Raw
+            $runtimeText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\lib\install\Installer.Runtime.ps1') -Raw
             $runtimeText | Should -Match 'Write-InstallerNotice "  \$line"'
             $runtimeText | Should -Match 'Write-OpenPathLog "Privacy notice: \$line"'
         }
@@ -3485,7 +3505,7 @@ Describe "Uninstaller" {
 
     Context 'Installer failure logging and status redaction' {
         BeforeAll {
-            . (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Runtime.ps1')
+            . (Join-Path $PSScriptRoot '..\lib\install\Installer.Runtime.ps1')
         }
 
         It 'logs the failure before rollback and logs rollback results after it while surviving rollback' {
@@ -3611,7 +3631,7 @@ Describe "Uninstaller" {
 
     Context 'AppControl edition notice suppression under MDM' {
         BeforeAll {
-            $installerPath = Join-Path $PSScriptRoot '..' 'Install-OpenPath.ps1'
+            $installerPath = Join-Path $PSScriptRoot '..\Install-OpenPath.ps1'
             $tokens = $null
             $parseErrors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($installerPath, [ref]$tokens, [ref]$parseErrors)

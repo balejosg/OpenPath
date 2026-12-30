@@ -1,11 +1,11 @@
 # OpenPath Windows browser inventory tests
 
 Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
-$modulePath = Join-Path $PSScriptRoot ".." "lib"
+$modulePath = Join-Path $PSScriptRoot "..\lib"
 
 Describe "Browser Module - Inventory" {
     BeforeAll {
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         $inventoryModulePath = Join-Path $modulePath "Browser.Inventory.psm1"
         Import-Module $inventoryModulePath -Force -Global -ErrorAction Stop
     }

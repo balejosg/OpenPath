@@ -18,7 +18,7 @@ Describe "DNS engine layer" {
             function global:Get-NetUDPEndpoint { param($LocalAddress, $LocalPort) }
         }
 
-        Import-Module (Join-Path $PSScriptRoot ".." "lib" "DNS.psm1") -Force -Global -ErrorAction Stop
+        Import-Module (Join-Path $PSScriptRoot "..\lib\DNS.psm1") -Force -Global -ErrorAction Stop
 
         $script:defaultInputs = @(
             'config.json',
@@ -30,7 +30,7 @@ Describe "DNS engine layer" {
 
         function Set-TestDataFile {
             param([string]$Name, [AllowEmptyString()][string]$Content)
-            [System.IO.File]::WriteAllText((Join-Path $global:agentServiceTestRoot 'data' $Name), $Content)
+            [System.IO.File]::WriteAllText((Join-Path $global:agentServiceTestRoot "data\$Name"), $Content)
         }
 
         function Set-TestEngine {
@@ -126,7 +126,7 @@ Describe "DNS engine layer" {
         }
 
         It "Reads a record that is not UTF-8 as acrylic, like the service" {
-            $path = Join-Path $global:agentServiceTestRoot 'data' 'dns-engine.json'
+            $path = Join-Path $global:agentServiceTestRoot 'data\dns-engine.json'
             [System.IO.File]::WriteAllText($path, '{"activeEngine":"openpathd"}', [System.Text.Encoding]::Unicode)
 
             (Get-OpenPathDnsEngineState).ActiveEngine | Should -BeExactly 'acrylic'
@@ -236,7 +236,7 @@ Describe "DNS engine layer" {
             }
         }
 
-        It "Gives up on a program that took the pipe name and never reads" -Skip:(-not $IsWindows) {
+        It "Gives up on a program that took the pipe name and never reads" -Skip:($env:OS -ne 'Windows_NT') {
             $server = [System.IO.Pipes.NamedPipeServerStream]::new(
                 $script:pipeName,
                 [System.IO.Pipes.PipeDirection]::In,
@@ -326,7 +326,7 @@ Describe "DNS engine layer" {
             Mock Get-Process {
                 $global:agentServiceTestPolls++
                 if ($global:agentServiceTestPolls -eq 3) {
-                    [System.IO.File]::WriteAllText((Join-Path $global:agentServiceTestRoot 'data' 'whitelist.txt'), 'new.example')
+                    [System.IO.File]::WriteAllText((Join-Path $global:agentServiceTestRoot 'data\whitelist.txt'), 'new.example')
                 }
                 [pscustomobject]@{ Id = 4242; ProcessName = 'openpathd' }
             } -ModuleName DNS
@@ -680,7 +680,7 @@ Describe "DNS engine layer" {
     Context "Proxy state per engine" {
         BeforeEach {
             Set-TestEngine -Engine 'openpathd'
-            Set-Content -LiteralPath (Join-Path $global:agentServiceTestRoot 'bin' 'openpathd.exe') -Value 'binary'
+            Set-Content -LiteralPath (Join-Path $global:agentServiceTestRoot 'bin\openpathd.exe') -Value 'binary'
             $global:agentServiceTestStatus = 'Running'
             Mock Test-AcrylicInstalled { $true } -ModuleName DNS
             Mock Get-Service { [pscustomobject]@{ Name = 'OpenPathAgentSvc'; Status = $global:agentServiceTestStatus } } -ModuleName DNS
@@ -699,7 +699,7 @@ Describe "DNS engine layer" {
         }
 
         It "Reports missing without the binary" {
-            Remove-Item -LiteralPath (Join-Path $global:agentServiceTestRoot 'bin' 'openpathd.exe')
+            Remove-Item -LiteralPath (Join-Path $global:agentServiceTestRoot 'bin\openpathd.exe')
 
             (Get-OpenPathDnsProxyState).State | Should -Be 'missing'
         }
@@ -758,7 +758,7 @@ Describe "DNS engine layer" {
         }
 
         It "Names Acrylic as the engine without a record" {
-            Remove-Item -LiteralPath (Join-Path $global:agentServiceTestRoot 'data' 'dns-engine.json')
+            Remove-Item -LiteralPath (Join-Path $global:agentServiceTestRoot 'data\dns-engine.json')
             Mock Test-AcrylicInstalled { $false } -ModuleName DNS
 
             $state = Get-OpenPathDnsProxyState
@@ -975,8 +975,8 @@ Describe "DNS engine layer" {
 
 Describe "openpathd binary trust" {
     BeforeAll {
-        Import-Module (Join-Path $PSScriptRoot ".." "lib" "Common.psm1") -Force -Global -ErrorAction Stop
-        Import-Module (Join-Path $PSScriptRoot ".." "lib" "DNS.psm1") -Force -Global -ErrorAction Stop
+        Import-Module (Join-Path $PSScriptRoot "..\lib\Common.psm1") -Force -Global -ErrorAction Stop
+        Import-Module (Join-Path $PSScriptRoot "..\lib\DNS.psm1") -Force -Global -ErrorAction Stop
 
         $script:exeRelative = 'agent/prebuilt/openpathd.exe'
         $script:metadataRelative = 'agent/prebuilt/openpathd.prebuilt.json'
@@ -1052,7 +1052,7 @@ Describe "openpathd binary trust" {
 
             $candidate.Found | Should -BeTrue
             $candidate.Verified | Should -BeTrue
-            $candidate.ExecutablePath | Should -Be (Join-Path $script:trustRoot 'agent' 'prebuilt' 'openpathd.exe')
+            $candidate.ExecutablePath | Should -Be (Join-Path $script:trustRoot 'agent\prebuilt\openpathd.exe')
             $candidate.Sha256 | Should -Be (Get-TrustFileHash -Relative $script:exeRelative)
             $candidate.Version | Should -Be '4.2.1'
             $candidate.AnchorSource | Should -Be 'prebuilt-metadata'

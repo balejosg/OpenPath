@@ -6,7 +6,7 @@
 
 Describe 'Runtime dependency overlay limits' {
     BeforeAll {
-        $script:internalLib = Join-Path $PSScriptRoot '..' 'lib' 'internal'
+        $script:internalLib = Join-Path $PSScriptRoot '..\lib\internal'
         $script:previousOpenPathRoot = $script:OpenPathRoot
         $script:previousAuditPath = $env:OPENPATH_RUNTIME_DEPENDENCY_AUDIT_PATH
         $script:previousMaxPerAnchor = $env:OPENPATH_RUNTIME_DEPENDENCY_OVERLAY_MAX_PER_ANCHOR

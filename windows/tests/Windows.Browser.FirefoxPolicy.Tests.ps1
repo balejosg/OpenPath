@@ -1,13 +1,13 @@
 # OpenPath Windows browser Firefox policy tests
 
 Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
-$modulePath = Join-Path $PSScriptRoot ".." "lib"
+$modulePath = Join-Path $PSScriptRoot "..\lib"
 Import-Module "$modulePath\Browser.Common.psm1" -Force -Global -ErrorAction Stop
 Import-Module "$modulePath\Browser.FirefoxPolicy.psm1" -Force -Global -ErrorAction Stop
 
 Describe "Browser Module - Firefox Policy" {
     BeforeAll {
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Import-Module (Join-Path $modulePath "Browser.Common.psm1") -Force -Global -ErrorAction Stop
         Import-Module (Join-Path $modulePath "Browser.FirefoxPolicy.psm1") -Force -Global -ErrorAction Stop
     }
@@ -1482,7 +1482,7 @@ Describe "Browser Module - Firefox Policy" {
         }
 
         It "Guards Firefox policy output against Set-Content -Encoding UTF8 regressions" {
-            $browserPolicyModulePath = Join-Path $PSScriptRoot ".." "lib" "Browser.FirefoxPolicy.psm1"
+            $browserPolicyModulePath = Join-Path $PSScriptRoot "..\lib\Browser.FirefoxPolicy.psm1"
             $content = Get-Content $browserPolicyModulePath -Raw
 
             $content | Should -Not -Match 'Set-Content\s+[^\r\n]*-Encoding\s+UTF8'
@@ -2537,7 +2537,7 @@ Describe "Browser Module - Firefox Policy" {
 
 Describe "Browser Module - Firefox hardening policy through the policy store" {
     BeforeAll {
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Import-Module (Join-Path $modulePath "Common.psm1") -Force -Global -ErrorAction Stop
         Import-Module (Join-Path $modulePath "PolicyStore.psm1") -Force -Global -ErrorAction Stop
         Import-Module (Join-Path $modulePath "Browser.FirefoxPolicy.psm1") -Force -Global -ErrorAction Stop

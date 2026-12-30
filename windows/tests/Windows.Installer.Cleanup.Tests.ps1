@@ -2,7 +2,7 @@ Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 
 Describe "Installer cleanup helper" {
     It "Defines reinstall cleanup helpers that preserve Acrylic and logs" {
-        $cleanupHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1"
+        $cleanupHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1"
         Test-Path $cleanupHelperPath | Should -BeTrue
         $content = Get-Content $cleanupHelperPath -Raw
 
@@ -25,7 +25,7 @@ Describe "Installer cleanup helper" {
     }
 
     It "Removes the hosts valve and DNS failure artifacts before wiping the install root" {
-        . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+        . (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1")
         $root = Join-Path $TestDrive 'dns-failure-artifacts'
         $cacheDir = Join-Path $root 'data\cache\acrylic'
         New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
@@ -48,7 +48,7 @@ Describe "Installer cleanup helper" {
     }
 
     It "Does not uninstall Acrylic as part of reinstall cleanup" {
-        $cleanupHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1"
+        $cleanupHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1"
         $content = Get-Content $cleanupHelperPath -Raw
 
         $content | Should -Not -Match '/UNINSTALL'
@@ -57,9 +57,9 @@ Describe "Installer cleanup helper" {
     }
 
     It "Matches AppLocker rules by Name attribute instead of XML element name" {
-        $cleanupHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1"
-        $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
-        $leafPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.AppControl.ps1"
+        $cleanupHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1"
+        $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
+        $leafPath = Join-Path $PSScriptRoot "..\lib\internal\Cleanup.AppControl.ps1"
         $cleanupContent = Get-Content $cleanupHelperPath -Raw
         $uninstallContent = Get-Content $uninstallPath -Raw
         $leafContent = Get-Content $leafPath -Raw
@@ -81,7 +81,7 @@ Describe "Installer cleanup helper" {
     }
 
     It "Ignores AppLocker policies without rule collections" {
-        $cleanupHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1"
+        $cleanupHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1"
         . $cleanupHelperPath
 
         function global:Get-AppLockerPolicy {
@@ -104,9 +104,9 @@ Describe "Installer cleanup helper" {
     }
 
     It "Removes the OpenPath-Restricted group during cleanup" {
-        $cleanupHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1"
-        $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
-        $leafPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.AppControl.ps1"
+        $cleanupHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1"
+        $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
+        $leafPath = Join-Path $PSScriptRoot "..\lib\internal\Cleanup.AppControl.ps1"
         $cleanupHelper = Get-Content $cleanupHelperPath -Raw
         $uninstallContent = Get-Content $uninstallPath -Raw
         $leafContent = Get-Content $leafPath -Raw
@@ -131,7 +131,7 @@ Describe "Installer cleanup helper" {
     }
 
     It "Removes the restricted group when cleanup runs and is silent when absent" {
-        $cleanupHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1"
+        $cleanupHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1"
         . $cleanupHelperPath
 
         $global:opCleanupRemoveCalls = 0
@@ -149,7 +149,7 @@ Describe "Installer cleanup helper" {
     }
 
     It "Uninstall verifies that no OpenPath MDM policy remains and reports it as critical" {
-        $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+        $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
         $content = Get-Content $uninstallPath -Raw
 
         Assert-ContentContainsAll -Content $content -Needles @(
@@ -160,7 +160,7 @@ Describe "Installer cleanup helper" {
     }
 
     It "Uninstall removes the restricted group via AppControl when available" {
-        $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+        $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
         $content = Get-Content $uninstallPath -Raw
 
         Assert-ContentContainsAll -Content $content -Needles @(
@@ -175,7 +175,7 @@ Describe "Installer cleanup helper" {
         # copy: on Windows PowerShell 5.1 Remove-OpenPathNonAdminAppControl and
         # Remove-OpenPathRestrictedGroup were then undefined and both removals
         # were silently skipped.
-        $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+        $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
         $content = Get-Content $uninstallPath -Raw
 
         # The modules are imported by one loop (script directory first, then the
@@ -194,7 +194,7 @@ Describe "Installer cleanup helper" {
     It "Stops OpenPath-rooted processes before removing AppControl and the restricted group" {
         # A surviving watchdog recreates the group and repairs the AppLocker rules
         # outside Global\OpenPathUpdateLock, so the process stop must come first.
-        $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+        $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
         $content = Get-Content $uninstallPath -Raw
 
         # The update cycle lock is taken first, then the tasks are frozen (disabled)
@@ -224,7 +224,7 @@ Describe "Installer cleanup helper" {
             'OpenPath AppLocker rules remain in the local policy after uninstall.',
             'lib\internal\Cleanup.ProcessesAndTasks.ps1'
         )
-        $processLeafContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.ProcessesAndTasks.ps1") -Raw
+        $processLeafContent = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\Cleanup.ProcessesAndTasks.ps1") -Raw
         Assert-ContentContainsAll -Content $processLeafContent -Needles @(
             'Wait-Process -Id $processIds -Timeout $ExitWaitSeconds'
         )
@@ -236,12 +236,12 @@ Describe "Installer cleanup helper" {
         # ErrorActionPreference Stop: an error there aborted it with the agent tasks
         # already disabled and OpenPath still installed.
         BeforeAll {
-            . (Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.ProcessesAndTasks.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\internal\Cleanup.ProcessesAndTasks.ps1")
             foreach ($source in @(
                     @{ Path = 'Uninstall-OpenPath.ps1'; Functions = @('Get-OpenPathUninstallAncestorProcessIds', 'Stop-OpenPathRootedProcess') },
                     @{ Path = 'lib/install/Installer.Cleanup.ps1'; Functions = @('Stop-OpenPathInstallerRootedProcess') }
                 )) {
-                $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot ".." $source.Path), [ref]$null, [ref]$null)
+                $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot "..\$($source.Path)"), [ref]$null, [ref]$null)
                 foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in $source.Functions }, $true)) {
                     . ([scriptblock]::Create($fn.Extent.Text))
                 }
@@ -295,9 +295,9 @@ Describe "Installer cleanup helper" {
 
     Context "Uninstall process and leftover helpers" {
         BeforeAll {
-            . (Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.ProcessesAndTasks.ps1")
-            . (Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.AppControl.ps1")
-            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            . (Join-Path $PSScriptRoot "..\lib\internal\Cleanup.ProcessesAndTasks.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\internal\Cleanup.AppControl.ps1")
+            $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             $wanted = @('Get-OpenPathUninstallAncestorProcessIds', 'Get-OpenPathUninstallManagedAppLockerRuleCount')
             foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in $wanted }, $true)) {
@@ -363,7 +363,7 @@ Describe "Installer cleanup helper" {
     }
 
     It "Restores DNS from legacy snapshots with array interface indexes" {
-        $cleanupHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1"
+        $cleanupHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1"
         . $cleanupHelperPath
 
         $createdCDrive = $false
@@ -451,7 +451,7 @@ Describe "Installer cleanup helper" {
 
     Context "Installer DNS restore origin handling" {
         BeforeEach {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1")
 
             $script:createdCDrive = $false
             if (-not (Get-PSDrive -Name C -ErrorAction SilentlyContinue)) {
@@ -604,8 +604,8 @@ Describe "Installer cleanup helper" {
         # Manifest parsing stays isolated from the cleanup fallback removal: it lives in
         # Read-OpenPathFirewallManifestRuleNames (lib/internal/Firewall.Teardown.ps1), which replaced
         # the installer's own Get-OpenPathInstallerFirewallManifestRuleNames copy.
-        $cleanupContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1") -Raw
-        $leafContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "Firewall.Teardown.ps1") -Raw
+        $cleanupContent = Get-Content (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1") -Raw
+        $leafContent = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\Firewall.Teardown.ps1") -Raw
 
         $cleanupContent | Should -Not -Match 'function Get-OpenPathInstallerFirewallManifestRuleNames'
         $cleanupContent | Should -Match ([regex]::Escape("internal\Firewall.Teardown.ps1"))
@@ -615,7 +615,7 @@ Describe "Installer cleanup helper" {
     }
 
     It "Ignores a corrupt firewall manifest and still removes OpenPath firewall rules" {
-        $cleanupHelperPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1"
+        $cleanupHelperPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1"
         . $cleanupHelperPath
 
         $createdCDrive = $false
@@ -717,7 +717,7 @@ Describe "Installer cleanup helper" {
         }
 
         BeforeEach {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1")
 
             $script:createdCDrive = $false
             if (-not (Get-PSDrive -Name C -ErrorAction SilentlyContinue)) {
@@ -846,7 +846,7 @@ Describe "Installer cleanup helper" {
     }
 
     It "Makes standalone uninstall independent of installed OpenPath modules" {
-        $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+        $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
         $content = Get-Content $uninstallPath -Raw
 
         Assert-ContentContainsAll -Content $content -Needles @(
@@ -863,11 +863,11 @@ Describe "Installer cleanup helper" {
             "data\original-dns.json",
             "data\firewall-rules.json"
         )
-        $artifactsLeaf = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.Artifacts.ps1") -Raw
+        $artifactsLeaf = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\Cleanup.Artifacts.ps1") -Raw
         Assert-ContentContainsAll -Content $artifactsLeaf -Needles @(
             'ExtensionInstallForcelist'
         )
-        $servicesLeaf = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "Cleanup.ProcessesAndTasks.ps1") -Raw
+        $servicesLeaf = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\Cleanup.ProcessesAndTasks.ps1") -Raw
         Assert-ContentContainsAll -Content $servicesLeaf -Needles @(
             '& sc.exe delete $ServiceName',
             '$delete.ExitCode -in @(0, 1060, 1072)'
@@ -879,10 +879,10 @@ Describe "Installer cleanup helper" {
         $content | Should -Not -Match 'WaitForExit\(120000\)'
     }
     It "Standalone uninstall restores DNS from v2 snapshots and never keeps a loopback resolver" {
-        $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+        $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
         # The restore rule lives in the shared leaf the uninstaller dot-sources; carve only its wrapper.
-        . (Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.AdapterSnapshot.ps1")
+        . (Join-Path $PSScriptRoot "..\lib\internal\DNS.AdapterSnapshot.ps1")
         $wanted = @('Restore-OpenPathOriginalDns')
         foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in $wanted }, $true)) {
             . ([scriptblock]::Create($fn.Extent.Text))
@@ -971,10 +971,10 @@ Describe "Installer cleanup helper" {
 
     Context "Standalone uninstall DNS restore origin handling" {
         BeforeEach {
-            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             # The restore rule lives in the shared leaf the uninstaller dot-sources; carve only its wrapper.
-            . (Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.AdapterSnapshot.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\internal\DNS.AdapterSnapshot.ps1")
             $wanted = @('Restore-OpenPathOriginalDns')
             foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in $wanted }, $true)) {
                 . ([scriptblock]::Create($fn.Extent.Text))
@@ -1126,8 +1126,8 @@ Describe "Installer cleanup helper" {
 
         BeforeEach {
             # The teardown rule lives in the shared leaf the uninstaller dot-sources; carve only its wrapper.
-            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
-            . (Join-Path $PSScriptRoot ".." "lib" "internal" "Firewall.Teardown.ps1")
+            $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
+            . (Join-Path $PSScriptRoot "..\lib\internal\Firewall.Teardown.ps1")
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OpenPathFirewallRules' }, $true) | Select-Object -First 1
             . ([scriptblock]::Create($fn.Extent.Text))
@@ -1195,7 +1195,7 @@ Describe "Installer cleanup helper" {
     }
 
     It "Standalone uninstall removes the Firefox force-install policy and schedules the add-on uninstall" {
-        $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+        $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
         foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Remove-OpenPathFirefoxManagedExtension', 'Remove-OpenPathFirefoxExtensionSettingsEntries', 'Test-OpenPathUninstallFirefoxPolicyExternallyManaged') }, $true)) {
             . ([scriptblock]::Create($fn.Extent.Text))
@@ -1249,7 +1249,7 @@ Describe "Installer cleanup helper" {
 
     Context "Standalone uninstall Firefox hardening fallback" {
         BeforeAll {
-            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             $script:hardeningFallback = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OpenPathUninstallFirefoxHardeningValues' }, $true) | Select-Object -First 1
         }
@@ -1351,7 +1351,7 @@ Describe "Installer cleanup helper" {
         }
 
         It "Runs only when the policy store did not remove the browser policies" {
-            $content = Get-Content (Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1") -Raw
+            $content = Get-Content (Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1") -Raw
             $content | Should -Match '(?s)if \(-not \$browserPolicyRemovedViaStore\) \{\s*Remove-OpenPathUninstallFirefoxHardeningValues'
         }
     }
@@ -1372,7 +1372,7 @@ Describe "Installer cleanup helper" {
         }
 
         It "Rollback removes Firefox machine policy when browser module loaded" {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1")
             function global:Write-InstallerWarning { param($Message) $script:cleanupWarnings.Add([string]$Message) }
             function global:Remove-BrowserPolicy { $script:storeCalls.Add('Remove-BrowserPolicy') }
             function global:Remove-OpenPathFirefoxMachineExtensionPolicy { $script:storeCalls.Add('Remove-OpenPathFirefoxMachineExtensionPolicy') }
@@ -1390,7 +1390,7 @@ Describe "Installer cleanup helper" {
         }
 
         It "Rollback tolerates missing browser module" {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1")
             function global:Write-InstallerWarning { param($Message) $script:cleanupWarnings.Add([string]$Message) }
             function Remove-OpenPathInstallerRegistryKeyIfPresent { param([string]$RegistryPath) $script:removedRegistryKeys.Add($RegistryPath) }
             Get-Command -Name Remove-BrowserPolicy -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
@@ -1411,7 +1411,7 @@ Describe "Installer cleanup helper" {
         }
 
         It "Rollback falls back to the Firefox policy removal when only that command is available" {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1")
             function global:Write-InstallerWarning { param($Message) $script:cleanupWarnings.Add([string]$Message) }
             function global:Remove-OpenPathFirefoxMachineExtensionPolicy { $script:storeCalls.Add('Remove-OpenPathFirefoxMachineExtensionPolicy') }
             function Remove-OpenPathInstallerRegistryKeyIfPresent { param([string]$RegistryPath) $script:removedRegistryKeys.Add($RegistryPath) }
@@ -1423,7 +1423,7 @@ Describe "Installer cleanup helper" {
         }
 
         It "A failing store removal does not abort the remaining browser cleanup" {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1")
             function global:Write-InstallerWarning { param($Message) $script:cleanupWarnings.Add([string]$Message) }
             function global:Remove-BrowserPolicy { throw 'store unavailable' }
             function Remove-OpenPathInstallerRegistryKeyIfPresent { param([string]$RegistryPath) $script:removedRegistryKeys.Add($RegistryPath) }
@@ -1437,7 +1437,7 @@ Describe "Installer cleanup helper" {
 
     Context "Reinstall cleanup cancels a lingering decommission runner" {
         It "Removes the decommission runner before anything else, even when no installation is left" {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1")
             $global:OpenPathReinstallTrace = [System.Collections.Generic.List[string]]::new()
             try {
                 function Remove-OpenPathDecommissionRunner { $global:OpenPathReinstallTrace.Add('remove-decommission-runner') }
@@ -1453,7 +1453,7 @@ Describe "Installer cleanup helper" {
         }
 
         It "Loads the decommission helper that owns the runner paths and task names" {
-            $content = Get-Content (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1") -Raw
+            $content = Get-Content (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1") -Raw
             $content | Should -Match ([regex]::Escape("internal\Decommission.ps1"))
         }
     }
@@ -1486,7 +1486,7 @@ Describe "Installer cleanup helper" {
 function Remove-BrowserPolicy { $global:OpenPathReinstallTrace.Add('remove-browser-policy') }
 Export-ModuleMember -Function Remove-BrowserPolicy
 '@
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1")
             function Write-InstallerWarning { param($Message) $script:cleanupWarnings.Add([string]$Message) }
             function Write-InstallerVerbose { param($Message) }
             function Test-OpenPathExistingInstallation { param($OpenPathRoot) $true }
@@ -1513,7 +1513,7 @@ Export-ModuleMember -Function Remove-BrowserPolicy
 
         It "Warns and falls back when the old Browser module cannot be imported" {
             $root = New-OpenPathReinstallRoot -Name 'reinstall-broken' -BrowserModuleBody 'throw "old module is broken"'
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1")
             function Write-InstallerWarning { param($Message) $script:cleanupWarnings.Add([string]$Message) }
             function Write-InstallerVerbose { param($Message) }
             function Test-OpenPathExistingInstallation { param($OpenPathRoot) $true }
@@ -1540,7 +1540,7 @@ Export-ModuleMember -Function Remove-BrowserPolicy
         It "Warns when the existing install has no Browser module to clean the local GPO with" {
             $root = New-OpenPathReinstallRoot -Name 'reinstall-no-browser' -BrowserModuleBody 'function Remove-BrowserPolicy { }'
             Remove-Item -LiteralPath (Join-Path $root 'lib\Browser.psm1') -Force
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1")
             function Write-InstallerWarning { param($Message) $script:cleanupWarnings.Add([string]$Message) }
             function Remove-OpenPathInstallerRegistryKeyIfPresent { param($RegistryPath) }
 
@@ -1550,7 +1550,7 @@ Export-ModuleMember -Function Remove-BrowserPolicy
         }
 
         It "Warns when the Firefox-only removal reports it removed nothing" {
-            . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1")
             function global:Write-InstallerWarning { param($Message) $script:cleanupWarnings.Add([string]$Message) }
             function global:Remove-OpenPathFirefoxMachineExtensionPolicy { return $false }
             function Remove-OpenPathInstallerRegistryKeyIfPresent { param($RegistryPath) }
@@ -1604,7 +1604,7 @@ Export-ModuleMember -Function Remove-BrowserPolicy
         }
 
         It "Uninstall removes only OpenPath entry and is a no-op when value is gone" {
-            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Remove-OpenPathFirefoxManagedExtension', 'Remove-OpenPathFirefoxExtensionSettingsEntries', 'Test-OpenPathUninstallFirefoxPolicyExternallyManaged') }, $true)) {
                 . ([scriptblock]::Create($fn.Extent.Text))
@@ -1634,7 +1634,7 @@ Export-ModuleMember -Function Remove-BrowserPolicy
         }
 
         It "Uninstall does not warn when an always-tried id is simply absent from ExtensionSettings" {
-            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Remove-OpenPathFirefoxManagedExtension', 'Remove-OpenPathFirefoxExtensionSettingsEntries', 'Test-OpenPathUninstallFirefoxPolicyExternallyManaged') }, $true)) {
                 . ([scriptblock]::Create($fn.Extent.Text))
@@ -1674,7 +1674,7 @@ Export-ModuleMember -Function Remove-BrowserPolicy
         }
 
         It "Uninstall falls back to the direct registry removal when the store cannot remove the Firefox entry" {
-            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Remove-OpenPathFirefoxManagedExtension', 'Remove-OpenPathFirefoxExtensionSettingsEntries', 'Test-OpenPathUninstallFirefoxPolicyExternallyManaged') }, $true)) {
                 . ([scriptblock]::Create($fn.Extent.Text))
@@ -1704,7 +1704,7 @@ Export-ModuleMember -Function Remove-BrowserPolicy
         }
 
         It "Uninstall leaves a domain GPO or MDM owned Firefox policy untouched and says so" {
-            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Remove-OpenPathFirefoxManagedExtension', 'Remove-OpenPathFirefoxExtensionSettingsEntries', 'Test-OpenPathUninstallFirefoxPolicyExternallyManaged') }, $true)) {
                 . ([scriptblock]::Create($fn.Extent.Text))
@@ -1732,7 +1732,7 @@ Export-ModuleMember -Function Remove-BrowserPolicy
         }
 
         It "Uninstall deletes the policy store ledger only after a complete browser policy removal" {
-            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OpenPathUninstallPolicyStoreLedger' }, $true)) {
                 . ([scriptblock]::Create($fn.Extent.Text))
@@ -1764,7 +1764,7 @@ Export-ModuleMember -Function Remove-BrowserPolicy
         }
 
         It "Uninstall Windows Installer fallback respects external owner and requires a recorded original" {
-            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OpenPathUninstallWindowsInstallerHardeningValues' }, $true)) {
                 . ([scriptblock]::Create($fn.Extent.Text))
@@ -1802,7 +1802,7 @@ Export-ModuleMember -Function Remove-BrowserPolicy
         }
 
         It "Uninstall SafeBoot fallback removes only allowlisted keys and retains refused entries" {
-            $uninstallPath = Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1"
+            $uninstallPath = Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($uninstallPath, [ref]$null, [ref]$null)
             foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OpenPathUninstallSafeBootKeys' }, $true)) {
                 . ([scriptblock]::Create($fn.Extent.Text))
@@ -1869,19 +1869,19 @@ Export-ModuleMember -Function Remove-BrowserPolicy
         }
 
         It "Uninstall asks Remove-BrowserPolicy for its outcome and hands it to the ledger cleanup" {
-            $content = Get-Content (Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1") -Raw
+            $content = Get-Content (Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1") -Raw
             $content | Should -Match '\$browserPolicyRemoval = Remove-BrowserPolicy -PassThru'
             $content | Should -Match 'Remove-OpenPathUninstallPolicyStoreLedger -BrowserPolicyRemoval \$browserPolicyRemoval'
         }
 
         It "Uninstall messages do not claim a registry fallback that does not happen" {
-            $content = Get-Content (Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1") -Raw
+            $content = Get-Content (Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1") -Raw
             $content | Should -Not -Match 'using direct registry removal'
             $content | Should -Match 'Browser policies removed with warnings'
         }
 
         It "Uninstall calls Remove-BrowserPolicy once and skips the direct Chromium key removal when the store is available" {
-            $content = Get-Content (Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1") -Raw
+            $content = Get-Content (Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1") -Raw
             $content | Should -Match "Get-Command -Name Remove-BrowserPolicy -ErrorAction SilentlyContinue"
             $content | Should -Match 'Remove-OpenPathFirefoxManagedExtension -EntryRemovedByStore:\$browserPolicyStoreAvailable'
             $content | Should -Match '(?s)\$browserPolicyRemovedViaStore = \$true'
@@ -1924,7 +1924,7 @@ Describe "Installer cleanup with two DNS engines" {
     }
 
     BeforeEach {
-        . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Cleanup.ps1")
+        . (Join-Path $PSScriptRoot "..\lib\install\Installer.Cleanup.ps1")
         function Write-InstallerWarning { param($Message) }
         function Write-InstallerVerbose { param($Message) }
 
@@ -2265,11 +2265,11 @@ Describe "Installer cleanup with two DNS engines" {
             New-Item -ItemType Directory -Path (Join-Path $noModuleRoot 'data\logs') -Force | Out-Null
             $noModuleCleanup = Join-Path $noModuleRoot 'pkg'
             foreach ($folder in @('install', 'internal')) {
-                $target = Join-Path $noModuleCleanup 'lib' $folder
+                $target = Join-Path $noModuleCleanup "lib\$folder"
                 New-Item -ItemType Directory -Path $target -Force | Out-Null
-                Copy-Item -Path (Join-Path $PSScriptRoot '..' 'lib' $folder '*.ps1') -Destination $target -Force
+                Copy-Item -Path (Join-Path $PSScriptRoot "..\lib\$folder\*.ps1") -Destination $target -Force
             }
-            $resultJson = & pwsh -NoProfile -Command @"
+            $rollbackScript = @"
 . '$noModuleCleanup\lib\install\Installer.Cleanup.ps1'
 function global:Get-Command {
     [CmdletBinding()]
@@ -2297,13 +2297,18 @@ function global:Test-OpenPathWindowsHomeEdition { `$false }
 `$script:OpenPathInstallerRollingBack = `$false
 `$proRes = Invoke-OpenPathInstallRollback -OpenPathRoot '$noModuleRoot'
 [pscustomobject]@{ Home = `$homeRes; Pro = `$proRes } | ConvertTo-Json -Depth 5 -Compress
-"@ | ConvertFrom-Json
+"@
+            $rollbackScriptPath = Join-Path $TestDrive ('rollback-no-modules-' + [guid]::NewGuid().ToString('N') + '.ps1')
+            Set-Content -LiteralPath $rollbackScriptPath -Value $rollbackScript -Encoding UTF8
+            $hostExe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+            $resultJson = (& $hostExe -NoProfile -File $rollbackScriptPath | ConvertFrom-Json)
 
             $resultJson.Home.Success | Should -BeTrue
             $resultJson.Home.VerifiedNonOperational | Should -BeTrue
             @($resultJson.Home.Errors | Where-Object { $_ -like 'applocker*' }).Count | Should -Be 0
             $resultJson.Pro.Success | Should -BeFalse
             @($resultJson.Pro.Errors | Where-Object { $_ -like 'applocker:*' }).Count | Should -Be 1
+            Remove-Item -LiteralPath $rollbackScriptPath -Force -ErrorAction SilentlyContinue
         }
     }
 }

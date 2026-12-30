@@ -166,7 +166,10 @@ function Get-ContractFixtureJson {
     )
 
     $fixturePath = Get-ContractFixturePath -FileName $FileName
-    return Get-Content $fixturePath -Raw | ConvertFrom-Json -ErrorAction Stop
+    # Windows PowerShell 5.1 returns a JSON list from ConvertFrom-Json as one object;
+    # storing it first and returning the variable enumerates it in both 5.1 and 7.
+    $fixture = Get-Content $fixturePath -Raw | ConvertFrom-Json -ErrorAction Stop
+    return $fixture
 }
 
 function New-OpenPathUpdateRollbackFixture {
@@ -287,6 +290,7 @@ function New-OpenPathTestXpiArchive {
         [Parameter(Mandatory = $true)][hashtable]$Entries
     )
 
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [System.IO.Compression.ZipFile]::Open($Path, [System.IO.Compression.ZipArchiveMode]::Create)
     try {

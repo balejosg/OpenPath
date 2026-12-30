@@ -946,8 +946,11 @@ Describe "Protected-mode restore AST contracts" {
         }
 
         function Get-ProductionWindowsPowerShellFiles {
-            Get-ChildItem -LiteralPath $script:windowsRoot -Recurse -File -Include '*.ps1', '*.psm1' |
-                Where-Object { $_.FullName -notmatch '[\\/]tests[\\/]' }
+            Get-ChildItem -LiteralPath $script:windowsRoot -Recurse -File |
+                Where-Object {
+                    $_.Extension -in '.ps1', '.psm1' -and
+                    $_.FullName -notmatch '[\\/]tests[\\/]'
+                }
         }
 
         function Get-FileRelativeToWindowsRoot {

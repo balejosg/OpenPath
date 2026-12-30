@@ -44,7 +44,7 @@ foreach ($file in @($files | Sort-Object FullName)) {
         $errorCount++
         $line = $parseError.Extent.StartLineNumber
         $errorId = [string]$parseError.ErrorId
-        Write-Error ("{0}:{1}: {2}: {3}" -f $relative, $line, $errorId, $parseError.Message)
+        Write-Error ("{0}:{1}: {2}: {3}" -f $relative, $line, $errorId, $parseError.Message) -ErrorAction Continue
     }
 
     # Windows PowerShell 5.1 reads a file without a BOM as Windows-1252, so a UTF-8
@@ -63,14 +63,14 @@ foreach ($file in @($files | Sort-Object FullName)) {
                 if ($token.Kind -eq [System.Management.Automation.Language.TokenKind]::Comment) { continue }
                 if ($token.Text -notmatch '[^\x00-\x7F]') { continue }
                 $errorCount++
-                Write-Error ("{0}:{1}: NonAsciiWithoutBom: non-ASCII outside a comment; escape it ([char]0x..., \u....) or save the file as UTF-8 with a BOM" -f $relative, $token.Extent.StartLineNumber)
+                Write-Error ("{0}:{1}: NonAsciiWithoutBom: non-ASCII outside a comment; escape it ([char]0x..., \u....) or save the file as UTF-8 with a BOM" -f $relative, $token.Extent.StartLineNumber) -ErrorAction Continue
             }
         }
     }
 }
 
 if ($files.Count -eq 0) {
-    Write-Error 'No PowerShell source files were analysed.'
+    Write-Error 'No PowerShell source files were analysed.' -ErrorAction Continue
     exit 1
 }
 if ($errorCount -gt 0) { exit 1 }

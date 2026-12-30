@@ -2,7 +2,7 @@ Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
 
 Describe "DNS Module - Install Contracts" {
     BeforeAll {
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Import-Module "$modulePath\DNS.psm1" -Force -ErrorAction SilentlyContinue
     }
 
@@ -27,7 +27,7 @@ Describe "DNS Module - Install Contracts" {
 
     Context "Acrylic installation fallback" {
         It "Pins the Acrylic portable installer to a release with modern hosts-cache fixes" {
-            $modulePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Install.ps1"
+            $modulePath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Install.ps1"
             $content = Get-Content $modulePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -41,7 +41,7 @@ Describe "DNS Module - Install Contracts" {
         }
 
         It "Validates SourceForge portable downloads before accepting them" {
-            $modulePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Install.ps1"
+            $modulePath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Install.ps1"
             $content = Get-Content $modulePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -53,7 +53,7 @@ Describe "DNS Module - Install Contracts" {
         }
 
         It "Pins Acrylic 2.2.1 downloads by SHA256 before extraction or execution" {
-            $modulePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Install.ps1"
+            $modulePath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Install.ps1"
             $content = Get-Content $modulePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -68,7 +68,7 @@ Describe "DNS Module - Install Contracts" {
         }
 
         It "Registers the service through the portable release UI contract" {
-            $modulePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Install.ps1"
+            $modulePath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Install.ps1"
             $content = Get-Content $modulePath -Raw
 
             $content | Should -Match 'AcrylicUI\.exe'
@@ -77,7 +77,7 @@ Describe "DNS Module - Install Contracts" {
         }
 
         It "Falls back to Chocolatey when the direct Acrylic download fails" {
-            $modulePath = Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Install.ps1"
+            $modulePath = Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Install.ps1"
             $content = Get-Content $modulePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -101,7 +101,7 @@ Describe "DNS Module - Install Contracts" {
                 function global:Start-Service { [CmdletBinding()] param([string[]]$Name) }
                 function global:Stop-Service { [CmdletBinding()] param([string[]]$Name, [switch]$Force, [switch]$NoWait) }
                 function global:Set-Service { [CmdletBinding()] param([string]$Name, $StartupType) }
-                Import-Module (Join-Path $PSScriptRoot ".." "lib" "DNS.psm1") -Force
+                Import-Module (Join-Path $PSScriptRoot "..\lib\DNS.psm1") -Force
             }
         }
 

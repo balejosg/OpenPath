@@ -3,7 +3,7 @@
 
 Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 
-$script:modulePath = Join-Path $PSScriptRoot ".." "lib"
+$script:modulePath = Join-Path $PSScriptRoot "..\lib"
 Import-Module (Join-Path $script:modulePath "Common.psm1") -Force -Global -ErrorAction Stop
 Import-Module (Join-Path $script:modulePath "DNS.psm1") -Force -Global -ErrorAction Stop
 Import-Module (Join-Path $script:modulePath "Network.psm1") -Force -Global -ErrorAction Stop

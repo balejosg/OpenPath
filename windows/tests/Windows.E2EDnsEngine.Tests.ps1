@@ -449,7 +449,7 @@ function Invoke-OpenPathDnsEngineEnsure {
             { Invoke-OpenPathE2EDnsEngineSettle -OpenPathRoot $script:Root } | Should -Throw '*did not settle on openpathd*'
         }
 
-        It 'gives Windows PowerShell its own module path when the harness runs under pwsh' -Skip:($PSVersionTable.PSEdition -ne 'Core' -or -not $IsWindows) {
+        It 'gives Windows PowerShell its own module path when the harness runs under pwsh' -Skip:($PSVersionTable.PSEdition -ne 'Core' -or $env:OS -ne 'Windows_NT') {
             Add-SwitchableMachine
             Set-EnsurePlan
             Add-Content -LiteralPath (Join-Path $script:Root 'lib\Common.psm1') -Value @'

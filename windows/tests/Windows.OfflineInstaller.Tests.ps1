@@ -2,9 +2,9 @@ Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 
 Describe "Offline installer" {
     BeforeAll {
-        . (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Offline.ps1")
-        . (Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Install.ps1")
-        . (Join-Path $PSScriptRoot ".." "lib" "internal" "Common.System.ps1")
+        . (Join-Path $PSScriptRoot "..\lib\install\Installer.Offline.ps1")
+        . (Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Install.ps1")
+        . (Join-Path $PSScriptRoot "..\lib\internal\Common.System.ps1")
 
         $script:OfflineTestRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("openpath-offline-tests-" + [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $script:OfflineTestRoot -Force | Out-Null
@@ -155,7 +155,7 @@ Describe "Offline installer" {
 
     Context "Assert-OpenPathOfflinePayloadManifest" {
         It "uses a Windows PowerShell-independent literal hash provider" {
-            $offlineModule = Get-Content (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Offline.ps1") -Raw
+            $offlineModule = Get-Content (Join-Path $PSScriptRoot "..\lib\install\Installer.Offline.ps1") -Raw
 
             $offlineModule | Should -Match 'function Get-OpenPathOfflinePayloadSha256'
             $offlineModule | Should -Match '\[System\.IO\.File\]::OpenRead\(\$Path\)'
@@ -275,7 +275,7 @@ Describe "Offline installer" {
 
     Context "Install-AcrylicDNSFromLocalSource" {
         It "Exports every Acrylic helper used by the offline bootstrapper" {
-            $modulePath = Join-Path $PSScriptRoot ".." "lib" "DNS.psm1"
+            $modulePath = Join-Path $PSScriptRoot "..\lib\DNS.psm1"
             $exportBlock = [regex]::Match(
                 (Get-Content -LiteralPath $modulePath -Raw),
                 'Export-ModuleMember -Function @\([\s\S]*?\n\)'
@@ -290,9 +290,9 @@ Describe "Offline installer" {
         }
 
         It "Never references download URLs or Chocolatey in the offline install path" {
-            $content = Get-Content (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Offline.ps1") -Raw
+            $content = Get-Content (Join-Path $PSScriptRoot "..\lib\install\Installer.Offline.ps1") -Raw
             $functionBody = [regex]::Match($content, 'function Install-AcrylicDNSFromLocalSource\s*\{[\s\S]*?\n\}').Value
-            $installerContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Install.ps1") -Raw
+            $installerContent = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Install.ps1") -Raw
             $installCoreBody = [regex]::Match($installerContent, 'function Install-OpenPathAcrylicFromVerifiedArchive\s*\{[\s\S]*?\n\}').Value
 
             $functionBody | Should -Not -Match 'https?://'
@@ -437,8 +437,8 @@ Describe "Offline installer" {
         }
 
         It "Keeps Chocolatey as an online-only fallback that offline never reaches" {
-            $onlineInstaller = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "DNS.Acrylic.Install.ps1") -Raw
-            $offlineModule = Get-Content (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Offline.ps1") -Raw
+            $onlineInstaller = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\DNS.Acrylic.Install.ps1") -Raw
+            $offlineModule = Get-Content (Join-Path $PSScriptRoot "..\lib\install\Installer.Offline.ps1") -Raw
 
             $onlineInstaller | Should -Match 'choco'
             $offlineModule | Should -Not -Match 'choco'
@@ -446,7 +446,7 @@ Describe "Offline installer" {
     }
 
     Context "Pending enrollment state" {
-        It "Saves pending state as a DPAPI blob with restrictive ACLs and reads it back" -Skip:(($null -ne $IsWindows) -and (-not $IsWindows)) {
+        It "Saves pending state as a DPAPI blob with restrictive ACLs and reads it back" -Skip:($env:OS -ne 'Windows_NT') {
             $openPathRoot = Join-Path $script:OfflineTestRoot 'agent-root'
             New-Item -ItemType Directory -Path (Join-Path $openPathRoot 'data') -Force | Out-Null
             Mock Write-OpenPathLog { }
@@ -491,7 +491,7 @@ Describe "Offline installer" {
             Test-OpenPathPendingEnrollmentExpired -State $livePinState | Should -BeFalse
         }
 
-        It "Saves deferred PIN state with DPAPI LocalMachine and ACL RestrictedRoot" -Skip:(($null -ne $IsWindows) -and (-not $IsWindows)) {
+        It "Saves deferred PIN state with DPAPI LocalMachine and ACL RestrictedRoot" -Skip:($env:OS -ne 'Windows_NT') {
             $openPathRoot = Join-Path $script:OfflineTestRoot 'pin-agent-root'
             New-Item -ItemType Directory -Path (Join-Path $openPathRoot 'data') -Force | Out-Null
             Mock Write-OpenPathLog { }
@@ -512,7 +512,7 @@ Describe "Offline installer" {
             $state.savedAtUtc | Should -Not -BeNullOrEmpty
         }
 
-        It "Transitions expired state to an EXPIRED marker without secrets and logs re-installation guidance" -Skip:(($null -ne $IsWindows) -and (-not $IsWindows)) {
+        It "Transitions expired state to an EXPIRED marker without secrets and logs re-installation guidance" -Skip:($env:OS -ne 'Windows_NT') {
             $openPathRoot = Join-Path $script:OfflineTestRoot 'expired-root'
             New-Item -ItemType Directory -Path (Join-Path $openPathRoot 'data') -Force | Out-Null
             Mock Write-OpenPathLog { }
@@ -537,7 +537,7 @@ Describe "Offline installer" {
         }
 
         It "Clears the pending state after a successful retry enrollment and keeps the token out of logs" {
-            $offlineModule = Get-Content (Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Offline.ps1") -Raw
+            $offlineModule = Get-Content (Join-Path $PSScriptRoot "..\lib\install\Installer.Offline.ps1") -Raw
             $retryBody = [regex]::Match($offlineModule, 'function Invoke-OpenPathPendingEnrollmentRetry\s*\{[\s\S]*?\n\}').Value
 
             Assert-ContentContainsAll -Content $retryBody -Needles @(
@@ -556,7 +556,7 @@ Describe "Offline installer" {
         }
 
         It "Exchanges dialog keeps PIN out of logs and markers" {
-            $exchangeScript = Get-Content (Join-Path $PSScriptRoot ".." "offline-installer" "scripts" "Exchange-EnrollmentPin.ps1") -Raw
+            $exchangeScript = Get-Content (Join-Path $PSScriptRoot "..\offline-installer\scripts\Exchange-EnrollmentPin.ps1") -Raw
             $exchangeScript | Should -Match 'Invoke-OpenPathEnrollmentPinExchange'
             $exchangeScript | Should -Match 'Set-OpenPathCapabilityStorageAcl -Path \$ResultPath -Profile RestrictedRoot'
             $exchangeScript | Should -Not -Match 'Write-Host[^\r\n]*\$pin'
@@ -566,7 +566,7 @@ Describe "Offline installer" {
 
     Context "Startup consumption wiring" {
         It "Wires pending-enrollment retry into the update cycle without logging the bearer token" {
-            $updateRuntime = Get-Content (Join-Path $PSScriptRoot ".." "lib" "Update.Runtime.psm1") -Raw
+            $updateRuntime = Get-Content (Join-Path $PSScriptRoot "..\lib\Update.Runtime.psm1") -Raw
 
             Assert-ContentContainsAll -Content $updateRuntime -Needles @(
                 'Invoke-OpenPathPendingEnrollmentRetry',
@@ -583,7 +583,7 @@ Describe "Offline installer" {
 
     Context "Browser boundary failure evidence contract" {
         It "preserves sanitized failed Edge evidence before writing the offline E2E artifact" {
-            $offlineE2e = Get-Content (Join-Path $PSScriptRoot ".." ".." "tests" "e2e" "ci" "run-windows-offline-installer-exe.ps1") -Raw
+            $offlineE2e = Get-Content (Join-Path $PSScriptRoot "..\..\tests\e2e\ci\run-windows-offline-installer-exe.ps1") -Raw
 
             Assert-ContentContainsAll -Content $offlineE2e -Needles @(
                 'Get-OpenPathLastBoundaryProbeFailureEvidence',
@@ -606,7 +606,7 @@ Describe "Offline installer" {
                 'edgeEnforcementObservation',
                 'Write-SafeEvidence -Payload $failure -Path $EvidencePath'
             )
-            $disposableTarget = Get-Content (Join-Path $PSScriptRoot '..' '..' 'tests' 'e2e' 'ci' 'DisposableWindowsTarget.psm1') -Raw
+            $disposableTarget = Get-Content (Join-Path $PSScriptRoot '..\..\tests\e2e\ci\DisposableWindowsTarget.psm1') -Raw
             Assert-ContentContainsAll -Content $disposableTarget -Needles @(
                 'Get-OpenPathDisposableBoundaryFailureEvidence',
                 'Get-OpenPathDisposableFlatEdgeBoundaryFailureContract',
@@ -617,8 +617,8 @@ Describe "Offline installer" {
         }
 
         It "uses bounded Edge diagnostic attempts at T0, plus 5, 15, and 30 seconds without policy reapply" {
-            $probeModule = Get-Content (Join-Path $PSScriptRoot ".." ".." "tests" "e2e" "ci" "BrowserBoundaryProbe.psm1") -Raw
-            $offlineE2e = Get-Content (Join-Path $PSScriptRoot ".." ".." "tests" "e2e" "ci" "run-windows-offline-installer-exe.ps1") -Raw
+            $probeModule = Get-Content (Join-Path $PSScriptRoot "..\..\tests\e2e\ci\BrowserBoundaryProbe.psm1") -Raw
+            $offlineE2e = Get-Content (Join-Path $PSScriptRoot "..\..\tests\e2e\ci\run-windows-offline-installer-exe.ps1") -Raw
 
             Assert-ContentContainsAll -Content $probeModule -Needles @(
                 'AttemptOffsetsSeconds = @(0, 5, 15, 30)',
@@ -765,7 +765,7 @@ Describe "Offline installer" {
         }
 
         It 'captures one lifecycle interval before cleanup without changing installer acceptance' {
-            $offlineE2e = Get-Content (Join-Path $PSScriptRoot '..' '..' 'tests' 'e2e' 'ci' 'run-windows-offline-installer-exe.ps1') -Raw
+            $offlineE2e = Get-Content (Join-Path $PSScriptRoot '..\..\tests\e2e\ci\run-windows-offline-installer-exe.ps1') -Raw
 
             Assert-ContentContainsAll -Content $offlineE2e -Needles @(
                 "Import-Module (Join-Path `$PSScriptRoot 'BrowserBoundaryProbe.psm1') -Force -ErrorAction Stop",
@@ -790,7 +790,7 @@ Describe "Offline installer" {
         }
 
         It 'attaches one best-effort post-8001 diagnostic pair after lifecycle capture and before cleanup' {
-            $offlineE2e = Get-Content (Join-Path $PSScriptRoot '..' '..' 'tests' 'e2e' 'ci' 'run-windows-offline-installer-exe.ps1') -Raw
+            $offlineE2e = Get-Content (Join-Path $PSScriptRoot '..\..\tests\e2e\ci\run-windows-offline-installer-exe.ps1') -Raw
             $finallyIndex = $offlineE2e.LastIndexOf('finally {')
             $lifecycleIndex = $offlineE2e.IndexOf("`$result['appLockerPolicyLifecycle'] = `$appLockerPolicyLifecycle")
             $pairCallIndex = $offlineE2e.IndexOf('Invoke-OpenPathDisposablePostApplicationPair')
@@ -808,7 +808,7 @@ Describe "Offline installer" {
         }
 
         It 'captures PolicyConverter state before launch and boundary probes on both result paths' {
-            $offlineE2e = Get-Content (Join-Path $PSScriptRoot '..' '..' 'tests' 'e2e' 'ci' 'run-windows-offline-installer-exe.ps1') -Raw
+            $offlineE2e = Get-Content (Join-Path $PSScriptRoot '..\..\tests\e2e\ci\run-windows-offline-installer-exe.ps1') -Raw
             $launchIndex = $offlineE2e.IndexOf('$installProcess = Start-Process')
             $boundaryIndex = $offlineE2e.IndexOf('$boundaryEvidence = Invoke-OpenPathInstalledBoundaryProbes')
             $captureIndexes = @([regex]::Matches($offlineE2e, 'Get-OpenPathDisposablePolicyConverterObservation') | ForEach-Object Index)
@@ -993,7 +993,7 @@ Describe "Offline installer" {
 
     Context "NSIS installer failure and warning messages" {
         BeforeAll {
-            $script:nsiPath = Join-Path $PSScriptRoot '..' 'offline-installer' 'OpenPath-Windows-Setup.nsi'
+            $script:nsiPath = Join-Path $PSScriptRoot '..\offline-installer\OpenPath-Windows-Setup.nsi'
             $script:nsiContent = Get-Content -LiteralPath $script:nsiPath -Raw
             $fnStart = $script:nsiContent.IndexOf('Function ResolveInstallerFailureMessage')
             $fnEnd = $script:nsiContent.IndexOf('FunctionEnd', $fnStart)
@@ -1115,7 +1115,7 @@ Describe "Offline installer" {
 
     Context "Uninstall deletion" {
         It "Explicitly removes pending enrollment state files during uninstall" {
-            $uninstall = Get-Content (Join-Path $PSScriptRoot ".." "Uninstall-OpenPath.ps1") -Raw
+            $uninstall = Get-Content (Join-Path $PSScriptRoot "..\Uninstall-OpenPath.ps1") -Raw
 
             Assert-ContentContainsAll -Content $uninstall -Needles @(
                 'pending-enrollment.json.dpapi',

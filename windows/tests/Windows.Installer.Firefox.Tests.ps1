@@ -2,8 +2,8 @@ Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
 
 Describe 'Installer Firefox step' {
     BeforeAll {
-        . (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Plan.ps1')
-        . (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Firefox.ps1')
+        . (Join-Path $PSScriptRoot '..\lib\install\Installer.Plan.ps1')
+        . (Join-Path $PSScriptRoot '..\lib\install\Installer.Firefox.ps1')
 
         # Get-AuthenticodeSignature only exists on Windows.
         if (-not (Get-Command -Name Get-AuthenticodeSignature -ErrorAction SilentlyContinue)) {
@@ -172,7 +172,7 @@ Describe 'Installer Firefox step' {
 
     Context 'Installer wiring' {
         BeforeAll {
-            $script:installer = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'Install-OpenPath.ps1') -Raw
+            $script:installer = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\Install-OpenPath.ps1') -Raw
         }
 
         It 'runs after the old installation is cleaned up and before the first change' {
@@ -194,7 +194,7 @@ Describe 'Installer Firefox step' {
         BeforeAll {
             # Runs the real phase action taken from the installer, with the
             # install helpers replaced.
-            $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'Install-OpenPath.ps1') -Raw
+            $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\Install-OpenPath.ps1') -Raw
             $tokens = $null; $errors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors)
             $command = $ast.Find({

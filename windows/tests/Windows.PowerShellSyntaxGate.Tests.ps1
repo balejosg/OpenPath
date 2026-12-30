@@ -11,8 +11,16 @@ Describe "PowerShell syntax gate" {
             foreach ($name in $Files.Keys) {
                 [System.IO.File]::WriteAllBytes((Join-Path $windows $name), [byte[]]$Files[$name])
             }
-            $output = @(& $script:ShellPath -NoProfile -File $script:GatePath -Root $root 2>&1 | ForEach-Object { [string]$_ })
-            return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($output -join "`n") }
+            $previousErrorActionPreference = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                $output = @(& $script:ShellPath -NoProfile -File $script:GatePath -Root $root 2>&1 | ForEach-Object { [string]$_ })
+                $exitCode = $LASTEXITCODE
+            }
+            finally {
+                $ErrorActionPreference = $previousErrorActionPreference
+            }
+            return [pscustomobject]@{ ExitCode = $exitCode; Output = ($output -join "`n") }
         }
 
         $script:Utf8 = [System.Text.UTF8Encoding]::new($false)

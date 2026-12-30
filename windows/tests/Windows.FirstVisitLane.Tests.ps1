@@ -6,7 +6,7 @@ Import-Module (Join-Path $PSScriptRoot '..\..\tests\e2e\ci\controllers\ProxmoxWi
 Describe 'First-visit lane' {
     Context 'Fixture hosts under RuntimeDependency.Policy' {
         BeforeAll {
-            $policyPath = Join-Path $PSScriptRoot '..' 'lib' 'internal' 'RuntimeDependency.Policy.ps1'
+            $policyPath = Join-Path $PSScriptRoot '..\lib\internal\RuntimeDependency.Policy.ps1'
             $anchor = 'anchor1-ab12cd.192.168.1.150.sslip.io'
             $dependency = 'styles1-ab12cd.192.168.1.150.sslip.io'
             $blocked = 'blocked9-ab12cd.192.168.1.150.sslip.io'
@@ -18,7 +18,14 @@ Describe 'First-visit lane' {
 `$result = Test-OpenPathRuntimeDependencyCandidate -Message ([pscustomobject]@{ anchorHost = '$Anchor'; dependencyHost = '$Dependency'; requestType = 'stylesheet' }) -WhitelistedDomains @($((($Whitelist | ForEach-Object { "'" + $_ + "'" }) -join ','))) -BlockedSubdomains @($((($Blocked | ForEach-Object { "'" + $_ + "'" }) -join ','))) -SkipOverlayCheck
 Write-Output ('VALID=' + [string]`$result.Valid)
 "@
-                $output = & pwsh -NoProfile -Command $script | Select-Object -Last 1
+                $scriptPath = Join-Path $TestDrive ('policy-probe-' + [guid]::NewGuid().ToString('N') + '.ps1')
+                Set-Content -LiteralPath $scriptPath -Value $script -Encoding UTF8
+                try {
+                    $output = & (Get-Process -Id $PID).Path -NoProfile -File $scriptPath | Select-Object -Last 1
+                }
+                finally {
+                    Remove-Item -LiteralPath $scriptPath -Force -ErrorAction SilentlyContinue
+                }
                 return $output -eq 'VALID=True'
             }
         }
@@ -42,7 +49,14 @@ Write-Output ('VALID=' + [string]`$result.Valid)
 `$result = Test-OpenPathRuntimeDependencyCandidate -Message ([pscustomobject]@{ anchorHost = '$anchor'; dependencyHost = 'www.example.org'; requestType = 'stylesheet' }) -WhitelistedDomains @('$anchor','example.org') -BlockedSubdomains @() -SkipOverlayCheck
 Write-Output ('SKIPPED=' + [string]`$result.Result.skipped)
 "@
-            (& pwsh -NoProfile -Command $script | Select-Object -Last 1) | Should -Be 'SKIPPED=True'
+            $scriptPath = Join-Path $TestDrive ('policy-probe-' + [guid]::NewGuid().ToString('N') + '.ps1')
+            Set-Content -LiteralPath $scriptPath -Value $script -Encoding UTF8
+            try {
+                (& (Get-Process -Id $PID).Path -NoProfile -File $scriptPath | Select-Object -Last 1) | Should -Be 'SKIPPED=True'
+            }
+            finally {
+                Remove-Item -LiteralPath $scriptPath -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 
@@ -698,7 +712,7 @@ Write-Output ('SKIPPED=' + [string]`$result.Result.skipped)
                 $stepName = if ($phase -eq 'prepare') { 'verify-warmup' } else { 'collect' }
                 $tracePath = Join-Path $script:FirstVisitArtifacts "$phase-step-trace.json"
                 (Test-Path -LiteralPath $tracePath) | Should -BeTrue -Because $phase
-                $trace = @(Get-Content -LiteralPath $tracePath -Raw | ConvertFrom-Json)
+                $trace = @((Get-Content -LiteralPath $tracePath -Raw | ConvertFrom-Json))
                 $entries = @($trace | Where-Object { $_.phase -eq $phase -and $_.step -eq $stepName })
                 $entries.Count | Should -BeGreaterThan 0 -Because $phase
                 $entry = $entries[-1]
@@ -1028,7 +1042,7 @@ Write-Output ('SKIPPED=' + [string]`$result.Result.skipped)
                 $parsed.body.state.collect.diagnostics.all.firstVisitPart | Should -Be 'body.state.collect.diagnostics.all.json'
                 $parsed.body.resultParts.PSObject.Properties['body.state.collect.diagnostics.all'].Value | Should -Be 'body.state.collect.diagnostics.all.json'
                 (Test-Path -LiteralPath (Join-Path $partsDir 'body.state.collect.diagnostics.all.json')) | Should -BeTrue
-                $partValue = Get-Content -LiteralPath (Join-Path $partsDir 'body.state.collect.diagnostics.all.json') -Raw | ConvertFrom-Json
+                $partValue = @((Get-Content -LiteralPath (Join-Path $partsDir 'body.state.collect.diagnostics.all.json') -Raw | ConvertFrom-Json))
                 $partValue.Count | Should -Be 10
                 # The inline result stays small: no unbounded value travels whole.
                 $json.Length | Should -BeLessThan 2048
@@ -1332,19 +1346,33 @@ Write-Output ('SKIPPED=' + [string]`$result.Result.skipped)
                 return
             }
             $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-            $shallow = & git -C $repoRoot rev-parse --is-shallow-repository 2>$null | Select-Object -First 1
+            $previousErrorActionPreference = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                $shallow = & git -C $repoRoot rev-parse --is-shallow-repository 2>$null | Select-Object -First 1
+                $missingCommit = $null
+                if ("$shallow".Trim() -ne 'true') {
+                    # A source copy without a repository (the direct runner's git archive overlay)
+                    # or with trimmed history cannot prove the ancestry either.
+                    foreach ($sha in @('c28bf26e', '2342794d', '36f3a00c')) {
+                        & git -C $repoRoot cat-file -e "$sha^{commit}" 2>$null
+                        if ($LASTEXITCODE -ne 0) {
+                            $missingCommit = $sha
+                            break
+                        }
+                    }
+                }
+            }
+            finally {
+                $ErrorActionPreference = $previousErrorActionPreference
+            }
             if ("$shallow".Trim() -eq 'true') {
                 Set-ItResult -Skipped -Because 'the checkout is shallow'
                 return
             }
-            # A source copy without a repository (the direct runner's git archive overlay)
-            # or with trimmed history cannot prove the ancestry either.
-            foreach ($sha in @('c28bf26e', '2342794d', '36f3a00c')) {
-                & git -C $repoRoot cat-file -e "$sha^{commit}" 2>$null
-                if ($LASTEXITCODE -ne 0) {
-                    Set-ItResult -Skipped -Because "commit $sha is not in this copy's history"
-                    return
-                }
+            if ($null -ne $missingCommit) {
+                Set-ItResult -Skipped -Because "commit $missingCommit is not in this copy's history"
+                return
             }
             (Get-OpenPathFirstVisitBuildCapabilities -SourceSha 'c28bf26e').CapabilityArgument | Should -Be 'native-host-log'
             (Get-OpenPathFirstVisitBuildCapabilities -SourceSha '2342794d').CapabilityArgument | Should -Be ''
@@ -1416,7 +1444,7 @@ Write-Output ('SKIPPED=' + [string]`$result.Result.skipped)
 
         It 'Keeps every PowerShell workflow run block parseable' {
             $workflowPath = Join-Path $PSScriptRoot '..\..\.github\workflows\windows-first-visit-lab.yml'
-            $lines = Get-Content -LiteralPath $workflowPath
+            $lines = @(Get-Content -LiteralPath $workflowPath)
             $blocks = @()
             for ($i = 0; $i -lt $lines.Count; $i++) {
                 if ($lines[$i] -notmatch '^\s+run:\s*\|\s*$') { continue }
@@ -1551,7 +1579,7 @@ Write-Output ('SKIPPED=' + [string]`$result.Result.skipped)
                     [IO.File]::WriteAllText((Join-Path $dir 'prepare.json'), '{"status":"failed","error":"first-visit-guest-result-missing-prepare-configure"}')
                     return
                 }
-                $reasons = if ($Verdict -eq 'passed') { @() } else { @('too-many-reloads') }
+                $reasons = @(if ($Verdict -eq 'passed') { @() } else { @('too-many-reloads') })
                 $reloads = if ($Verdict -eq 'passed') { 0 } else { 1 }
                 [IO.File]::WriteAllText((Join-Path $dir 'prepare.json'), '{"status":"passed","error":""}')
                 [IO.File]::WriteAllText((Join-Path $dir 'observe.json'), '{"status":"passed","error":""}')
@@ -2853,7 +2881,7 @@ PrimaryServerAddress=198.51.100.7
 
         It 'Shares one CiTool listing parser between the product and the harness (Phase 8f F0)' {
             $sacSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\tests\e2e\ci\first-visit\FirstVisitSacScene.psm1') -Raw
-            $installerSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.SmartAppControl.ps1') -Raw
+            $installerSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\lib\install\Installer.SmartAppControl.ps1') -Raw
             # The harness dot-sources the product file and delegates: no second
             # block-splitting implementation to drift (the 8e defect).
             $sacSource | Should -Match 'Installer\.SmartAppControl\.ps1'

@@ -250,7 +250,14 @@ Describe "Windows Browser Boundary CI Probes" {
 
             Mock schtasks.exe {
                 if ($args -contains '/Create') {
-                    & (Get-Process -Id $PID).Path -NoLogo -NoProfile -NonInteractive -Command "[Console]::Error.WriteLine('WARNING: Batch logon privilege needs to be enabled for the task principal.')"
+                    $previousErrorActionPreference = $ErrorActionPreference
+                    try {
+                        $ErrorActionPreference = 'Continue'
+                        & (Get-Process -Id $PID).Path -NoLogo -NoProfile -NonInteractive -Command "[Console]::Error.WriteLine('WARNING: Batch logon privilege needs to be enabled for the task principal.')"
+                    }
+                    finally {
+                        $ErrorActionPreference = $previousErrorActionPreference
+                    }
                 }
                 $global:LASTEXITCODE = 0
             } -ModuleName BrowserBoundaryProbe
@@ -392,7 +399,7 @@ Describe "Windows Browser Boundary CI Probes" {
             Mock Get-OpenPathAppLockerEventQuery {
                 param([int]$EventId, [string]$LogName, [datetime]$StartTime)
                 [void]$queryIds.Add($EventId)
-                $events = if ($EventId -in @(8002, 8020)) {
+                $events = @(if ($EventId -in @(8002, 8020)) {
                     @([pscustomobject]@{
                             Id = $EventId
                             FilePath = $allowEvent.FilePath
@@ -401,7 +408,7 @@ Describe "Windows Browser Boundary CI Probes" {
                             ProcessId = $allowEvent.ProcessId
                         })
                 }
-                else { @() }
+                else { @() })
                 [pscustomobject]@{
                     status = if ($events.Count -gt 0) { 'QUERY_SUCCEEDED_MATCHES' } else { 'QUERY_SUCCEEDED_NO_MATCHES' }
                     channel = $LogName
@@ -496,10 +503,10 @@ Describe "Windows Browser Boundary CI Probes" {
             Mock Get-OpenPathAppLockerEventQuery {
                 param([int]$EventId, [string]$LogName, [datetime]$StartTime)
                 [void]$queryIds.Add($EventId)
-                $events = if ($EventId -in @(8002, 8020)) {
+                $events = @(if ($EventId -in @(8002, 8020)) {
                     @([pscustomobject]@{ Id = $EventId; FilePath = $testExe; PackageName = 'Microsoft.MicrosoftEdge.Stable'; UserSid = 'S-1-5-21-student-sid'; ProcessId = 4242 })
                 }
-                else { @() }
+                else { @() })
                 [pscustomobject]@{
                     status = if ($events.Count -gt 0) { 'QUERY_SUCCEEDED_MATCHES' } else { 'QUERY_SUCCEEDED_NO_MATCHES' }
                     channel = $LogName
@@ -1294,7 +1301,7 @@ Describe "Windows Browser Boundary CI Probes" {
         }
 
         It 'uses ABI-aligned SID_AND_ATTRIBUTES parsing for x64 token groups' {
-            $probeModule = Get-Content (Join-Path $PSScriptRoot ".." ".." "tests" "e2e" "ci" "BrowserBoundaryProbe.psm1") -Raw
+            $probeModule = Get-Content (Join-Path $PSScriptRoot "..\..\tests\e2e\ci\BrowserBoundaryProbe.psm1") -Raw
 
             $probeModule | Should -Not -Match '\$groupStride\s*=\s*\[IntPtr\]::Size\s*\+\s*4'
             Assert-ContentContainsAll -Content $probeModule -Needles @(
@@ -1820,7 +1827,7 @@ if ($result.status -ne 'imported') { exit 1 }
         }
 
         It 'keeps task identity and bounded TaskScheduler/Security logon evidence explicit' {
-            $probeModule = Get-Content (Join-Path $PSScriptRoot ".." ".." "tests" "e2e" "ci" "BrowserBoundaryProbe.psm1") -Raw
+            $probeModule = Get-Content (Join-Path $PSScriptRoot "..\..\tests\e2e\ci\BrowserBoundaryProbe.psm1") -Raw
 
             Assert-ContentContainsAll -Content $probeModule -Needles @(
                 'taskIdentity',
@@ -2080,7 +2087,7 @@ Export-ModuleMember -Function Test-OpenPathNonAdminAppControlActive, Get-OpenPat
             Remove-Variable -Name mockAppControlHealth -Scope Global -ErrorAction SilentlyContinue
             Remove-Variable -Name mockSetAppControlCalled -Scope Global -ErrorAction SilentlyContinue
             Get-Module AppControl | Remove-Module -Force -ErrorAction SilentlyContinue
-            $realAppControl = Join-Path $PSScriptRoot ".." "lib" "AppControl.psm1"
+            $realAppControl = Join-Path $PSScriptRoot "..\lib\AppControl.psm1"
             if (Test-Path $realAppControl) {
                 Import-Module $realAppControl -Force -Global -ErrorAction SilentlyContinue
             }
@@ -2222,7 +2229,7 @@ Export-ModuleMember -Function Test-OpenPathNonAdminAppControlActive, Get-OpenPat
             $result | Should -BeTrue
             $script:waitAttempts | Should -Be 3
             # Phase 5.2 C6(a): every attempt is persisted, also on success.
-            $evidence = @(Get-Content -LiteralPath $evidencePath -Raw | ConvertFrom-Json)
+            $evidence = @((Get-Content -LiteralPath $evidencePath -Raw | ConvertFrom-Json))
             $evidence.Count | Should -Be 3
             $evidence[0].passed | Should -BeFalse
             @($evidence[0].reasonCodes) | Should -Contain 'appcontrol_recovery_required'
@@ -2235,7 +2242,7 @@ Export-ModuleMember -Function Test-OpenPathNonAdminAppControlActive, Get-OpenPat
             {
                 Wait-InstalledOpenPathBrowserBoundaryActive -OpenPathRoot 'C:\OpenPath' -TimeoutSeconds 1 -PollSeconds 1 -Assert $assert -EvidencePath $evidencePath
             } | Should -Throw "*reasonCodes=appcontrol_effective_policy_invalid*"
-            $evidence = @(Get-Content -LiteralPath $evidencePath -Raw | ConvertFrom-Json)
+            $evidence = @((Get-Content -LiteralPath $evidencePath -Raw | ConvertFrom-Json))
             $evidence[-1].passed | Should -BeFalse
             @($evidence[-1].reasonCodes) | Should -Contain 'appcontrol_effective_policy_invalid'
             $evidence[-1].observed | Should -Be 'TransactionState=apply-attempted'
@@ -3052,7 +3059,7 @@ Export-ModuleMember -Function Test-OpenPathNonAdminAppControlActive, Get-OpenPat
             $startTime = ([datetime]'2099-01-01T00:00:00.1234567Z').ToUniversalTime()
             $endTime = ([datetime]'2099-01-01T00:01:00.7654321Z').ToUniversalTime()
             $queries = foreach ($logName in @('Microsoft-Windows-AppLocker/EXE and DLL', 'Microsoft-Windows-AppLocker/Packaged app-Execution')) {
-                $eventIds = if ($logName -like '*Packaged*') { @(8020, 8022) } else { @(8002, 8004) }
+                $eventIds = @(if ($logName -like '*Packaged*') { @(8020, 8022) } else { @(8002, 8004) })
                 foreach ($eventId in $eventIds) {
                     $query = Get-OpenPathAppLockerEventQuery -LogName $logName -EventId $eventId -StartTime $startTime -EndTime $endTime -IncludeNativePowerShellComparison
                     $query.status | Should -Be 'QUERY_SUCCEEDED_NO_MATCHES'

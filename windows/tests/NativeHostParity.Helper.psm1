@@ -545,7 +545,7 @@ function Get-NativeHostParityPrebuiltPath {
     # returns the Rust prebuilt executable path on Windows, or '' anywhere else.
     param([string]$RepoRoot = '')
 
-    if ($env:OS -ne 'Windows_NT' -and -not $IsWindows) { return '' }
+    if ($env:OS -ne 'Windows_NT') { return '' }
     if (-not $RepoRoot) {
         $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
     }
@@ -558,7 +558,7 @@ function Get-NativeHostParityWindowsPowerShellPath {
     # returns Windows PowerShell 5.1 (the shell every agent scheduled task
     # uses), or '' anywhere else. The producers must run under 5.1: that is
     # what turns `Set-Content -Encoding UTF8` into UTF-8 with a BOM.
-    if ($env:OS -ne 'Windows_NT' -and -not $IsWindows) { return '' }
+    if ($env:OS -ne 'Windows_NT') { return '' }
     $windowsDirectory = if ($env:WINDIR) { $env:WINDIR } else { $env:SystemRoot }
     if (-not $windowsDirectory) { return '' }
     $candidate = Join-Path $windowsDirectory 'System32\WindowsPowerShell\v1.0\powershell.exe'

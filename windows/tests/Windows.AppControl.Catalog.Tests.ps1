@@ -2,7 +2,7 @@
 
 Describe 'AppControl catalog contract' {
     BeforeAll {
-        $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..' '..')
+        $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
         $contractPath = Join-Path (Join-Path (Join-Path $repoRoot 'shared') 'contracts') 'app-control-catalog.contract.json'
         $script:Contract = Get-Content -LiteralPath $contractPath -Raw -Encoding UTF8 | ConvertFrom-Json
 

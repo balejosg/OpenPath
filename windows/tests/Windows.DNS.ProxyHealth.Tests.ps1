@@ -9,7 +9,7 @@ Describe "DNS proxy health" {
             function global:Get-NetUDPEndpoint { }
         }
 
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Import-Module "$modulePath\DNS.psm1" -Force -Global -ErrorAction Stop
     }
 
@@ -18,7 +18,7 @@ Describe "DNS proxy health" {
             $global:dnsProxyHealthLogs = @()
             Mock Test-AcrylicInstalled { $true } -ModuleName DNS
             Mock Get-AcrylicPath { Join-Path $TestDrive 'acrylic' } -ModuleName DNS
-            Mock Test-Path { $true } -ModuleName DNS -ParameterFilter { $Path -eq (Join-Path $TestDrive 'acrylic' 'AcrylicService.exe') }
+            Mock Test-Path { $true } -ModuleName DNS -ParameterFilter { $Path -eq (Join-Path $TestDrive 'acrylic\AcrylicService.exe') }
             Mock Write-OpenPathLog {
                 param($Message, $Level)
                 $global:dnsProxyHealthLogs += [PSCustomObject]@{ Message = [string]$Message; Level = [string]$Level }
@@ -54,7 +54,7 @@ Describe "DNS proxy health" {
         }
 
         It "Reports missing when the service file disappeared from the install path" {
-            Mock Test-Path { $false } -ModuleName DNS -ParameterFilter { $Path -eq (Join-Path $TestDrive 'acrylic' 'AcrylicService.exe') }
+            Mock Test-Path { $false } -ModuleName DNS -ParameterFilter { $Path -eq (Join-Path $TestDrive 'acrylic\AcrylicService.exe') }
 
             $state = Get-OpenPathDnsProxyState
 
@@ -264,7 +264,7 @@ Describe "DNS proxy health" {
 
     Context "Watchdog integration" {
         It "Returns the DNS failure class and marks it recovery-eligible" {
-            $watchdogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Watchdog.Runtime.ps1"
+            $watchdogPath = Join-Path $PSScriptRoot "..\lib\internal\Watchdog.Runtime.ps1"
             $content = Get-Content $watchdogPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -288,7 +288,7 @@ Describe "DNS proxy health" {
         }
 
         It "Skips captive portal detection while the DNS proxy is unavailable" {
-            $watchdogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Watchdog.Runtime.ps1"
+            $watchdogPath = Join-Path $PSScriptRoot "..\lib\internal\Watchdog.Runtime.ps1"
             $content = Get-Content $watchdogPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(

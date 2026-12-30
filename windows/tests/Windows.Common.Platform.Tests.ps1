@@ -2,8 +2,8 @@ Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
 
 Describe "Platform script composition" {
     It "Routes update runtime helpers through the shared module" {
-        $updateScriptPath = Join-Path $PSScriptRoot ".." "scripts" "Update-OpenPath.ps1"
-        $runtimeModulePath = Join-Path $PSScriptRoot ".." "lib" "Update.Runtime.psm1"
+        $updateScriptPath = Join-Path $PSScriptRoot "..\scripts\Update-OpenPath.ps1"
+        $runtimeModulePath = Join-Path $PSScriptRoot "..\lib\Update.Runtime.psm1"
         $content = Get-Content $updateScriptPath -Raw
         $runtimeContent = Get-Content $runtimeModulePath -Raw
 

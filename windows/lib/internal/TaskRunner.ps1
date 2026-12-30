@@ -105,16 +105,23 @@ function New-OpenPathSchtasksRunner {
     [PSCustomObject]@{
         RunTask = {
             param([string]$TaskName)
-            $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-            $null = & schtasks.exe /Run /TN $TaskName 2>$null
-            $exitCode = $LASTEXITCODE
-            $stopwatch.Stop()
+            $previousErrorActionPreference = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+                $null = & schtasks.exe /Run /TN $TaskName 2>$null
+                $exitCode = $LASTEXITCODE
+                $stopwatch.Stop()
 
-            @{
-                success = ($exitCode -eq 0)
-                exitCode = [int]$exitCode
-                elapsedMs = [int]$stopwatch.ElapsedMilliseconds
-                error = if ($exitCode -eq 0) { '' } else { "schtasks exit code $exitCode" }
+                @{
+                    success = ($exitCode -eq 0)
+                    exitCode = [int]$exitCode
+                    elapsedMs = [int]$stopwatch.ElapsedMilliseconds
+                    error = if ($exitCode -eq 0) { '' } else { "schtasks exit code $exitCode" }
+                }
+            }
+            finally {
+                $ErrorActionPreference = $previousErrorActionPreference
             }
         }
         WaitFor = {

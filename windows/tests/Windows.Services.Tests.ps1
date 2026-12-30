@@ -2,7 +2,7 @@
 
 Describe "Services Module" {
     BeforeAll {
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Import-Module "$modulePath\Services.psm1" -Force -ErrorAction SilentlyContinue
     }
 
@@ -11,8 +11,8 @@ Describe "Services Module" {
         # never a meaningful gate here and, being evaluated at Pester discovery time before this
         # Describe's BeforeAll imports the module, was actually always false -> perpetual skip).
         # The real platform dependency is Get-ScheduledTask itself, a Windows-only cmdlet that
-        # throws a command-not-found error on non-Windows hosts, so gate on $IsWindows instead.
-        It "Returns an array or empty result" -Skip:(-not $IsWindows) {
+        # throws a command-not-found error on non-Windows hosts, so gate on $env:OS instead.
+        It "Returns an array or empty result" -Skip:($env:OS -ne 'Windows_NT') {
             $status = Get-OpenPathTaskStatus
             # Status can be empty array, null, or array of objects
             { $status } | Should -Not -Throw
@@ -71,7 +71,7 @@ Describe "Services Module" {
 
     Context "Register-OpenPathTask" {
         It "Defines scheduled task names and user run permissions in the catalog" {
-            $catalogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "ScheduledTaskCatalog.ps1"
+            $catalogPath = Join-Path $PSScriptRoot "..\lib\internal\ScheduledTaskCatalog.ps1"
             Test-Path $catalogPath | Should -BeTrue
 
             . $catalogPath
@@ -95,8 +95,8 @@ Describe "Services Module" {
         }
 
         It "Builds scheduled task definitions from catalog specs without changing task names" {
-            $catalogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "ScheduledTaskCatalog.ps1"
-            $helperPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Services.TaskBuilders.ps1"
+            $catalogPath = Join-Path $PSScriptRoot "..\lib\internal\ScheduledTaskCatalog.ps1"
+            $helperPath = Join-Path $PSScriptRoot "..\lib\internal\Services.TaskBuilders.ps1"
             . $catalogPath
             . $helperPath
 
@@ -154,8 +154,8 @@ Describe "Services Module" {
             @{ Name = 'Runs the startup reconcile on resume as well as at boot'; CimAvailable = $true; ExpectedTriggers = 2 }
             @{ Name = 'Keeps the boot trigger when the resume trigger cannot be built'; CimAvailable = $false; ExpectedTriggers = 1 }
         ) {
-            . (Join-Path $PSScriptRoot ".." "lib" "internal" "ScheduledTaskCatalog.ps1")
-            . (Join-Path $PSScriptRoot ".." "lib" "internal" "Services.TaskBuilders.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\internal\ScheduledTaskCatalog.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\internal\Services.TaskBuilders.ps1")
             $script:cimAvailable = $CimAvailable
 
             function New-ScheduledTaskAction { param([string]$Execute, [string]$Argument) [PSCustomObject]@{ Execute = $Execute; Argument = $Argument } }
@@ -269,7 +269,7 @@ Describe "Services Module" {
         }
 
         It "Accepts an explicit installation root for scheduled task actions" {
-            $servicesPath = Join-Path $PSScriptRoot ".." "lib" "Services.psm1"
+            $servicesPath = Join-Path $PSScriptRoot "..\lib\Services.psm1"
             $content = Get-Content $servicesPath -Raw
 
             $content | Should -Match '\[string\]\$OpenPathRoot\s*=\s*''C:\\OpenPath'''
@@ -277,8 +277,8 @@ Describe "Services Module" {
         }
 
         It "Includes daily silent agent update task" {
-            $catalogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "ScheduledTaskCatalog.ps1"
-            $helperPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Services.TaskBuilders.ps1"
+            $catalogPath = Join-Path $PSScriptRoot "..\lib\internal\ScheduledTaskCatalog.ps1"
+            $helperPath = Join-Path $PSScriptRoot "..\lib\internal\Services.TaskBuilders.ps1"
             $catalogContent = Get-Content $catalogPath -Raw
             $content = Get-Content $helperPath -Raw
 
@@ -288,10 +288,10 @@ Describe "Services Module" {
         }
 
         It "Includes on-demand runtime dependency apply task" {
-            $catalogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "ScheduledTaskCatalog.ps1"
-            $helperPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Services.TaskBuilders.ps1"
-            $servicesPath = Join-Path $PSScriptRoot ".." "lib" "Services.psm1"
-            $installerPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $catalogPath = Join-Path $PSScriptRoot "..\lib\internal\ScheduledTaskCatalog.ps1"
+            $helperPath = Join-Path $PSScriptRoot "..\lib\internal\Services.TaskBuilders.ps1"
+            $servicesPath = Join-Path $PSScriptRoot "..\lib\Services.psm1"
+            $installerPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $catalogContent = Get-Content $catalogPath -Raw
             $helperContent = Get-Content $helperPath -Raw
             $servicesContent = Get-Content $servicesPath -Raw
@@ -318,10 +318,10 @@ Describe "Services Module" {
         }
 
         It "Includes the resident runtime dependency worker task" {
-            $catalogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "ScheduledTaskCatalog.ps1"
-            $helperPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Services.TaskBuilders.ps1"
-            $servicesPath = Join-Path $PSScriptRoot ".." "lib" "Services.psm1"
-            $installerPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $catalogPath = Join-Path $PSScriptRoot "..\lib\internal\ScheduledTaskCatalog.ps1"
+            $helperPath = Join-Path $PSScriptRoot "..\lib\internal\Services.TaskBuilders.ps1"
+            $servicesPath = Join-Path $PSScriptRoot "..\lib\Services.psm1"
+            $installerPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $catalogContent = Get-Content $catalogPath -Raw
             $helperContent = Get-Content $helperPath -Raw
             $servicesContent = Get-Content $servicesPath -Raw
@@ -347,9 +347,9 @@ Describe "Services Module" {
         }
 
         It "Includes on-demand captive portal recovery task with unelevated run access" {
-            $catalogPath = Join-Path $PSScriptRoot ".." "lib" "internal" "ScheduledTaskCatalog.ps1"
-            $servicesPath = Join-Path $PSScriptRoot ".." "lib" "Services.psm1"
-            $installerPath = Join-Path $PSScriptRoot ".." "lib" "install" "Installer.Staging.ps1"
+            $catalogPath = Join-Path $PSScriptRoot "..\lib\internal\ScheduledTaskCatalog.ps1"
+            $servicesPath = Join-Path $PSScriptRoot "..\lib\Services.psm1"
+            $installerPath = Join-Path $PSScriptRoot "..\lib\install\Installer.Staging.ps1"
             $catalogContent = Get-Content $catalogPath -Raw
             $servicesContent = Get-Content $servicesPath -Raw
             $installerContent = Get-Content $installerPath -Raw
@@ -370,7 +370,7 @@ Describe "Services Module" {
         }
 
         It "Avoids explicit max repetition duration for recurring tasks" {
-            $helperPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Services.TaskBuilders.ps1"
+            $helperPath = Join-Path $PSScriptRoot "..\lib\internal\Services.TaskBuilders.ps1"
             $content = Get-Content $helperPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -386,7 +386,7 @@ Describe "Services Module" {
 
     Context "Agent self-update" {
         It "Re-registers the Firefox native host after applying updated files" {
-            $modulePath = Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Update.ps1"
+            $modulePath = Join-Path $PSScriptRoot "..\lib\internal\Common.Update.ps1"
             $content = Get-Content $modulePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -403,7 +403,7 @@ Describe "Services Module" {
         }
 
         It "Reapplies protected DNS mode after applying updated files" {
-            $modulePath = Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Update.ps1"
+            $modulePath = Join-Path $PSScriptRoot "..\lib\internal\Common.Update.ps1"
             $content = Get-Content $modulePath -Raw
 
             $content | Should -Match '(?s)Register-OpenPathTask -OpenPathRoot \$OpenPathRoot.*?Enable-OpenPathTask.*?Register-OpenPathFirefoxNativeHost -Config \$Config -PreserveExistingOnNotReady.*?Restore-OpenPathProtectedMode -Config \$Config.*?Start-OpenPathTask -TaskType SSE'
@@ -412,7 +412,7 @@ Describe "Services Module" {
 
     Context "Start-OpenPathTask" {
         It "uses the TaskRunner adapter for successful task starts" {
-            $runnerPath = Join-Path $PSScriptRoot ".." "lib" "internal" "TaskRunner.ps1"
+            $runnerPath = Join-Path $PSScriptRoot "..\lib\internal\TaskRunner.ps1"
             Test-Path $runnerPath | Should -BeTrue
 
             . $runnerPath
@@ -432,7 +432,7 @@ Describe "Services Module" {
         }
 
         It "returns timeout evidence from the fake TaskRunner wait path" {
-            $runnerPath = Join-Path $PSScriptRoot ".." "lib" "internal" "TaskRunner.ps1"
+            $runnerPath = Join-Path $PSScriptRoot "..\lib\internal\TaskRunner.ps1"
             . $runnerPath
             $runner = New-OpenPathFakeTaskRunner -RunResults @{
                 "OpenPath-RuntimeDependencyApply" = @{ success = $true; exitCode = 0; elapsedMs = 2 }
@@ -453,7 +453,7 @@ Describe "Services Module" {
         }
 
         It "returns scheduled task diagnostics when a task wait times out" {
-            $runnerPath = Join-Path $PSScriptRoot ".." "lib" "internal" "TaskRunner.ps1"
+            $runnerPath = Join-Path $PSScriptRoot "..\lib\internal\TaskRunner.ps1"
             . $runnerPath
             $runner = New-OpenPathFakeTaskRunner -RunResults @{
                 "OpenPath-CaptivePortalRecovery" = @{ success = $true; exitCode = 0; elapsedMs = 5; error = "" }
@@ -517,7 +517,7 @@ Describe "Services Module" {
 Describe "Script Bootstrap Module" {
     Context "Standalone script initialization" {
         It "Provides a shared initializer for standalone Windows scripts" {
-            $modulePath = Join-Path $PSScriptRoot ".." "lib" "ScriptBootstrap.psm1"
+            $modulePath = Join-Path $PSScriptRoot "..\lib\ScriptBootstrap.psm1"
             $content = Get-Content $modulePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -534,7 +534,7 @@ Describe "Script Bootstrap Module" {
         }
 
         It "Keeps firewall commands available after browser-dependent module imports" {
-            $modulePath = Join-Path $PSScriptRoot ".." "lib" "ScriptBootstrap.psm1"
+            $modulePath = Join-Path $PSScriptRoot "..\lib\ScriptBootstrap.psm1"
             Import-Module $modulePath -Force
 
             {
@@ -559,19 +559,19 @@ Describe "Script Bootstrap Module" {
 Describe "SSE Listener" {
     Context "Script existence" {
         It "Start-SSEListener.ps1 exists" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             Test-Path $scriptPath | Should -BeTrue
         }
 
         It "Keeps parser-sensitive messages ASCII-only" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $scriptPath -Raw
 
             $content.Contains('—') | Should -BeFalse
         }
 
         It "Uses the shared standalone bootstrap helper and loads HTTP assembly support" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -589,7 +589,7 @@ Describe "SSE Listener" {
 
     Context "Update process triggering" {
         It "runs the shared OpenPath update runtime directly for SSE-triggered local policy refreshes" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -604,7 +604,7 @@ Describe "SSE Listener" {
         }
 
         It "does not rely on detached PowerShell launchers for SSE-triggered updates" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -620,7 +620,7 @@ Describe "SSE Listener" {
         }
 
         It "queues one delayed catch-up update when whitelist changes arrive during cooldown" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -633,7 +633,7 @@ Describe "SSE Listener" {
         }
 
         It "logs SSE update process boundaries for production diagnostics" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -648,7 +648,7 @@ Describe "SSE Listener" {
 Describe "Update Runtime" {
     Context "Reusable update cycle" {
         It "exposes the OpenPath update cycle as a reusable runtime function" {
-            $modulePath = Join-Path $PSScriptRoot ".." "lib" "Update.Runtime.psm1"
+            $modulePath = Join-Path $PSScriptRoot "..\lib\Update.Runtime.psm1"
             $content = Get-Content $modulePath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -670,7 +670,7 @@ Describe "Update Runtime" {
         }
 
         It "keeps Update-OpenPath.ps1 as a thin wrapper around the reusable runtime" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "scripts" "Update-OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\scripts\Update-OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -682,5 +682,31 @@ Describe "Update Runtime" {
             $content | Should -Not -Match '\[System\.Threading\.Mutex\]::new'
             $content | Should -Not -Match 'Handle-OpenPathWhitelistApply'
         }
+    }
+}
+
+Describe "TaskRunner schtasks errors" {
+    It "returns a failed result when schtasks writes an error under ErrorActionPreference Stop" {
+        $runnerPath = Join-Path $PSScriptRoot "..\lib\internal\TaskRunner.ps1"
+        . $runnerPath
+        $previousErrorActionPreference = $ErrorActionPreference
+        try {
+            function global:schtasks.exe {
+                param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+                Write-Error 'ERROR: The specified task name does not exist.'
+                $global:LASTEXITCODE = 1
+            }
+            $ErrorActionPreference = 'Stop'
+            $runner = New-OpenPathSchtasksRunner
+            $result = & $runner.RunTask 'OpenPath-Update'
+        }
+        finally {
+            $ErrorActionPreference = $previousErrorActionPreference
+            Remove-Item -Path Function:\schtasks.exe -ErrorAction SilentlyContinue
+        }
+
+        $result.success | Should -BeFalse
+        $result.exitCode | Should -Be 1
+        $result.error | Should -Match 'schtasks exit code 1'
     }
 }

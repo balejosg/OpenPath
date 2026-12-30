@@ -445,7 +445,7 @@ Describe "Captive portal on the active DNS engine" {
         # DNS failure-open closes first (the watchdog's exit, which does not re-arm
         # protection while the portal is active); the portal exit follows.
         It "Waits for DNS failure-open to close and then leaves the portal" {
-            . (Join-Path $PSScriptRoot '..' 'lib' 'internal' 'Watchdog.Runtime.ps1')
+            . (Join-Path $PSScriptRoot '..\lib\internal\Watchdog.Runtime.ps1')
             function Reset-WatchdogFailCount { param($WatchdogFailCountPath) }
             Set-PortalTestFile 'dns-failure-mode.json' '{"mode":"open"}'
             Publish-PortalTestServiceState
@@ -566,7 +566,7 @@ Describe "Captive portal on the active DNS engine" {
         }
 
         It "Withdraws the public portal state when the DNS proxy check drops the marker" {
-            . (Join-Path $PSScriptRoot '..' 'lib' 'internal' 'Watchdog.Runtime.ps1')
+            . (Join-Path $PSScriptRoot '..\lib\internal\Watchdog.Runtime.ps1')
             function Get-OpenPathAppControlIntent { param($Config, $OpenPathRoot) [pscustomobject]@{ Required = $false } }
             Mock Get-OpenPathDnsProxyState { [pscustomobject]@{ State = 'service-down' } }
             Set-PortalTestFile 'captive-portal-public.json' '{"active":true,"expiresAt":"2099-01-01T00:00:00Z"}'
@@ -585,7 +585,7 @@ Describe "Captive portal on the active DNS engine" {
             }
             Get-Content -LiteralPath $global:portalTestHosts -Raw | Should -Not -Match 'CAPTIVE PORTAL RECOVERY'
 
-            . (Join-Path $PSScriptRoot '..' 'lib' 'internal' 'Watchdog.Runtime.ps1')
+            . (Join-Path $PSScriptRoot '..\lib\internal\Watchdog.Runtime.ps1')
             function Get-OpenPathAppControlIntent { param($Config, $OpenPathRoot) [pscustomobject]@{ Required = $false } }
             Mock Test-OpenPathCaptivePortalState { 'Portal' }
             Mock Get-OpenPathDnsProxyState { [pscustomobject]@{ State = 'listening' } }

@@ -2,8 +2,8 @@ Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
 
 Describe 'Installer system support pre-check' {
     BeforeAll {
-        . (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.Plan.ps1')
-        . (Join-Path $PSScriptRoot '..' 'lib' 'install' 'Installer.SystemSupport.ps1')
+        . (Join-Path $PSScriptRoot '..\lib\install\Installer.Plan.ps1')
+        . (Join-Path $PSScriptRoot '..\lib\install\Installer.SystemSupport.ps1')
     }
 
     Context 'Test-OpenPathInstallerSystemSupport decision table' {
@@ -79,7 +79,7 @@ Describe 'Installer system support pre-check' {
             $internalPath = Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'lib') 'internal'
             . (Join-Path $internalPath 'EndpointPosture.ps1')
             . (Join-Path $internalPath 'AppControl.Channel.ps1')
-            . (Join-Path (Join-Path $PSScriptRoot '..') 'lib' 'install' 'Installer.SystemSupport.ps1')
+            . (Join-Path (Join-Path $PSScriptRoot '..') 'lib\install\Installer.SystemSupport.ps1')
         }
 
         BeforeEach {
@@ -242,7 +242,7 @@ exit `$LASTEXITCODE
             New-Item -ItemType Directory -Path $evidenceDir -Force | Out-Null
             $tracePath = Join-Path $evidenceDir 'trace.log'
             $failureStatusPath = Join-Path $evidenceDir 'failure-status'
-            $installerPath = (Resolve-Path (Join-Path $PSScriptRoot '..' 'Install-OpenPath.ps1')).Path
+            $installerPath = (Resolve-Path (Join-Path $PSScriptRoot '..\Install-OpenPath.ps1')).Path
             $childPath = Join-Path $evidenceDir 'run.ps1'
             Set-Content -LiteralPath $childPath -Value (New-OpenPathUnsupportedSystemChildScript -TestDir $testDir -InstallerPath $installerPath -FailureStatusPath $failureStatusPath -TracePath $tracePath) -Encoding ascii
 
@@ -275,7 +275,7 @@ exit `$LASTEXITCODE
 
             $tracePath = Join-Path $evidenceDir 'trace.log'
             $failureStatusPath = Join-Path $evidenceDir 'failure-status'
-            $installerPath = (Resolve-Path (Join-Path $PSScriptRoot '..' 'Install-OpenPath.ps1')).Path
+            $installerPath = (Resolve-Path (Join-Path $PSScriptRoot '..\Install-OpenPath.ps1')).Path
             $childPath = Join-Path $evidenceDir 'run.ps1'
             Set-Content -LiteralPath $childPath -Value (New-OpenPathUnsupportedSystemChildScript -TestDir $testDir -InstallerPath $installerPath -FailureStatusPath $failureStatusPath -TracePath $tracePath) -Encoding ascii
 

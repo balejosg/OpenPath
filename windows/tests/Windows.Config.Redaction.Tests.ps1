@@ -2,7 +2,7 @@
 
 Describe "Common Redaction" {
     BeforeAll {
-        . (Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Redaction.ps1")
+        . (Join-Path $PSScriptRoot "..\lib\internal\Common.Redaction.ps1")
     }
 
     It "Redacts tokenized whitelist URLs while preserving the route shape" {
@@ -37,7 +37,7 @@ Describe "Common Redaction" {
 
 Describe "Common Redaction of secret properties" {
     BeforeAll {
-        . (Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Redaction.ps1")
+        . (Join-Path $PSScriptRoot "..\lib\internal\Common.Redaction.ps1")
     }
 
     It "Redacts token and secret properties at any depth regardless of case" {
@@ -85,8 +85,8 @@ Describe "Common Redaction of secret properties" {
 
 Describe "WEDU diagnostics snapshot redaction" {
     BeforeAll {
-        . (Join-Path $PSScriptRoot ".." "lib" "internal" "Common.Redaction.ps1")
-        $collector = Join-Path $PSScriptRoot ".." "scripts" "Collect-WeduCaptivePortalDiagnostics.ps1"
+        . (Join-Path $PSScriptRoot "..\lib\internal\Common.Redaction.ps1")
+        $collector = Join-Path $PSScriptRoot "..\scripts\Collect-WeduCaptivePortalDiagnostics.ps1"
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($collector, [ref]$null, [ref]$null)
         $definition = $ast.Find({
                 param($node)
@@ -161,7 +161,7 @@ Describe "WEDU diagnostics snapshot redaction" {
 
 Describe "OpenPath Config Model" {
     BeforeAll {
-        . (Join-Path $PSScriptRoot ".." "lib" "internal" "OpenPathConfig.Model.ps1")
+        . (Join-Path $PSScriptRoot "..\lib\internal\OpenPathConfig.Model.ps1")
     }
 
     It "Normalizes existing request setup config shapes without losing compatibility" {

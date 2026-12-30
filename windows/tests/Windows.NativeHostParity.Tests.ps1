@@ -482,7 +482,7 @@ $script:ParityListFields = @(Get-NativeHostParityListFields)
             @($res.ips) | Should -Not -Contain '0.0.0.0'
             @($res.ips) | Should -Not -Contain '::'
             @($res.hostnames) | Should -Not -Contain 'localhost'
-            (@($res.hostnames) | Where-Object { $_ -like '*.local' }).Count | Should -BeGreaterThan 0
+            @((@($res.hostnames) | Where-Object { $_ -like '*.local' })).Count | Should -BeGreaterThan 0
 
             if ($script:ParityPrebuiltAvailable) {
                 $candFixture = New-NativeHostParityFixture -RepoRoot $script:ParityRepoRoot -Root (Join-Path $TestDrive 'local-hosts-candidate')

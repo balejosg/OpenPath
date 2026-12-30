@@ -179,7 +179,7 @@ function Invoke-Duplicate { return 2 }
             $topLevel = @(Get-OpenPathAstCommands -Ast $parsed.Ast -ExcludeNestedFunctions)
 
             ($all.Count -gt $topLevel.Count) | Should -BeTrue
-            ($topLevel | Where-Object { $_.Name -eq 'Export-ModuleMember' }).Count | Should -Be 1
+            @(($topLevel | Where-Object { $_.Name -eq 'Export-ModuleMember' })).Count | Should -Be 1
         }
     }
 

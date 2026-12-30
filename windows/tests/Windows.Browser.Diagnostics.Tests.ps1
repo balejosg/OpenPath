@@ -1,14 +1,14 @@
 # OpenPath Windows browser diagnostics tests
 
 Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
-$modulePath = Join-Path $PSScriptRoot ".." "lib"
+$modulePath = Join-Path $PSScriptRoot "..\lib"
 Import-Module "$modulePath\Browser.psm1" -Force -Global -ErrorAction Stop
 Import-Module "$modulePath\Browser.Diagnostics.psm1" -Force -Global -ErrorAction Stop
 
 Describe "Browser Module - Diagnostics" {
     BeforeAll {
-        $browserModulePath = Join-Path (Join-Path $PSScriptRoot ".." "lib") "Browser.psm1"
-        $browserDiagnosticsPath = Join-Path (Join-Path $PSScriptRoot ".." "lib") "Browser.Diagnostics.psm1"
+        $browserModulePath = Join-Path (Join-Path $PSScriptRoot "..\lib") "Browser.psm1"
+        $browserDiagnosticsPath = Join-Path (Join-Path $PSScriptRoot "..\lib") "Browser.Diagnostics.psm1"
         Import-Module $browserModulePath -Force -Global -ErrorAction Stop
         Import-Module $browserDiagnosticsPath -Force -Global -ErrorAction Stop
     }
@@ -20,7 +20,7 @@ Describe "Browser Module - Diagnostics" {
         }
 
         It "OpenPath.ps1 routes doctor browser to the browser report" {
-            $scriptPath = Join-Path $PSScriptRoot ".." "OpenPath.ps1"
+            $scriptPath = Join-Path $PSScriptRoot "..\OpenPath.ps1"
             $content = Get-Content $scriptPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(

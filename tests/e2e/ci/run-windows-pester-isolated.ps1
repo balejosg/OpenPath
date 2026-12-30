@@ -4,7 +4,7 @@ param(
     # Grandchild mode: run Pester for one suite file only (used by the child to
     # bound and name a hang per file).
     [string]$SuiteFile = '',
-    [string]$RepoRoot = (Join-Path $PSScriptRoot '..' '..' '..'),
+    [string]$RepoRoot = (Join-Path $PSScriptRoot '..\..\..'),
     [string]$ResultsPath = 'windows-test-results.xml',
     [string]$ProgressPath = '',
     [int]$TimeoutSeconds = 840,

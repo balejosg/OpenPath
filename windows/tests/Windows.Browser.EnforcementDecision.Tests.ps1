@@ -1,7 +1,7 @@
 # OpenPath Windows browser enforcement decision tests
 
 Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
-$script:modulePath = Join-Path $PSScriptRoot ".." "lib"
+$script:modulePath = Join-Path $PSScriptRoot "..\lib"
 
 function global:New-EnforcementDecisionInventory {
     param(
@@ -35,7 +35,7 @@ function global:New-ChromiumDecisionFacts {
 
 Describe "Browser Module - Enforcement decisions" {
     BeforeAll {
-        $script:modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $script:modulePath = Join-Path $PSScriptRoot "..\lib"
         $script:decisionModulePath = Join-Path $script:modulePath "Browser.EnforcementDecision.psm1"
         Import-Module $script:decisionModulePath -Force -Global -ErrorAction Stop
     }

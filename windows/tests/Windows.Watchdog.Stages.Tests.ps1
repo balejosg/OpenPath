@@ -1130,7 +1130,14 @@ Describe "Watchdog check stages" {
                 "function Invoke-OpenPathWatchdogPrechecks { param(`$Config, `$OpenPathRoot) Add-Content -LiteralPath '$trace' -Value 'prechecks'; throw 'precheck broke' }"
             )
 
-            $null = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File (Join-Path $scripts 'Test-DNSHealth.ps1') -OpenPathRoot $root 2>&1
+            $previousErrorActionPreference = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                $null = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File (Join-Path $scripts 'Test-DNSHealth.ps1') -OpenPathRoot $root 2>&1
+            }
+            finally {
+                $ErrorActionPreference = $previousErrorActionPreference
+            }
 
             @(Get-Content -LiteralPath $trace) | Should -Be @('recovery https://api.example', 'prechecks')
         }

@@ -17,26 +17,26 @@
 
 Describe 'Contract constants sync-guard (whitelist-format.contract.json)' {
     BeforeAll {
-        $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..' '..')
-        $contractPath = Join-Path $repoRoot 'shared' 'contracts' 'whitelist-format.contract.json'
+        $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+        $contractPath = Join-Path $repoRoot 'shared\contracts\whitelist-format.contract.json'
         $script:Contract = Get-Content -Path $contractPath -Raw | ConvertFrom-Json
 
         # Pure domain-catalog function: Get-OpenPathCaptivePortalProbeDomains
-        . (Join-Path $repoRoot 'windows' 'lib' 'internal' 'Common.Domains.Catalog.ps1')
+        . (Join-Path $repoRoot 'windows\lib\internal\Common.Domains.Catalog.ps1')
 
         # Pure wire-format section parser/serializer:
         # ConvertTo-OpenPathWhitelistFileContent (Common.Whitelist.ps1) dot-sources
         # its sibling Common.Whitelist.Sections.ps1 only when that function isn't
         # already defined, so load both explicitly and in dependency order.
-        . (Join-Path $repoRoot 'windows' 'lib' 'internal' 'Common.Whitelist.Sections.ps1')
-        . (Join-Path $repoRoot 'windows' 'lib' 'internal' 'Common.Whitelist.ps1')
+        . (Join-Path $repoRoot 'windows\lib\internal\Common.Whitelist.Sections.ps1')
+        . (Join-Path $repoRoot 'windows\lib\internal\Common.Whitelist.ps1')
 
         # CaptivePortal.psm1 owns Get-OpenPathCaptivePortalDetectionHosts. It is a
         # full module (not a leaf pure-function file), but importing it performs
         # only local path resolution at load time - no admin/network calls - so it
         # is safe to import here (the same pattern windows/tests/Windows.Watchdog.Tests.ps1
         # already uses).
-        Import-Module (Join-Path $repoRoot 'windows' 'lib' 'CaptivePortal.psm1') -Force
+        Import-Module (Join-Path $repoRoot 'windows\lib\CaptivePortal.psm1') -Force
     }
 
     Context 'Loopback whitelist rule literal' {

@@ -11,7 +11,7 @@ Describe "Sse.Coalescer" {
     BeforeAll {
         Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
 
-        $coalescerPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Sse.Coalescer.ps1"
+        $coalescerPath = Join-Path $PSScriptRoot "..\lib\internal\Sse.Coalescer.ps1"
         . $coalescerPath
 
         # Suppress Write-OpenPathLog if it isn't loaded in this scope.
@@ -244,31 +244,31 @@ Describe "Sse.Coalescer" {
     # -------------------------------------------------------------------------
     Context "SSE Coalescer - listener wiring contract" {
         It "Start-SSEListener.ps1 dot-sources Sse.Coalescer.ps1" {
-            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $listenerPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $listenerPath -Raw
             $content | Should -Match "Sse\.Coalescer\.ps1"
         }
 
         It "Start-SSEListener.ps1 uses New-SseCoalescerState to initialise state" {
-            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $listenerPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $listenerPath -Raw
             $content | Should -Match "New-SseCoalescerState"
         }
 
         It "Start-SSEListener.ps1 delegates to Invoke-SseCoalescerUpdate" {
-            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $listenerPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $listenerPath -Raw
             $content | Should -Match "Invoke-SseCoalescerUpdate"
         }
 
         It "Start-SSEListener.ps1 uses Get-SseUpdateCooldownFromConfig for cooldown" {
-            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $listenerPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $listenerPath -Raw
             $content | Should -Match "Get-SseUpdateCooldownFromConfig"
         }
 
         It "Start-SSEListener.ps1 runs one coalesced canary self-update for agent-update-available" {
-            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $listenerPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $listenerPath -Raw
             $content | Should -Match 'agent-update-available'
             $content | Should -Match 'Invoke-DebouncedAgentUpdate'
@@ -278,7 +278,7 @@ Describe "Sse.Coalescer" {
         }
 
         It "Start-SSEListener.ps1 catches up with one update after reconnecting from an outage" {
-            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $listenerPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $listenerPath -Raw
 
             # Starts raised: the first connection catches up as well.
@@ -303,7 +303,7 @@ Describe "Sse.Coalescer" {
             # Runs the real connection loop against a local server that accepts two
             # connections, answers "connected" and hangs up. An approval published before
             # the first connection was never delivered, so that connection must catch up too.
-            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $listenerPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($listenerPath, [ref]$null, [ref]$null)
             $definition = $ast.Find({
                     param($node)
@@ -360,13 +360,13 @@ Describe "Sse.Coalescer" {
         It "Start-SSEListener.ps1 outwaits a slow running cycle instead of dropping the change" {
             # Turning the filter on takes over a minute; the 45 s default would skip the cycle
             # of an approval that arrives meanwhile, and nothing would retry it.
-            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $listenerPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $listenerPath -Raw
             $content | Should -Match 'Invoke-OpenPathUpdateCycle -OpenPathRoot \$OpenPathRoot -TriggerSource SSE -LockWaitTimeoutSeconds 300'
         }
 
         It "Start-SSEListener.ps1 checks once for a canary release at startup" {
-            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $listenerPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $listenerPath -Raw
             $startupIndex = $content.LastIndexOf('Start-OpenPathSseSelfUpdateProcess')
             $connectionIndex = $content.LastIndexOf('Start-SSEConnection')
@@ -375,7 +375,7 @@ Describe "Sse.Coalescer" {
         }
 
         It "Start-SSEListener.ps1 applies a short jitter when an agent-update-available event starts the update" {
-            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $listenerPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $listenerPath -Raw
 
             $content | Should -Match 'Get-OpenPathSseAgentUpdateJitterMilliseconds'
@@ -492,7 +492,7 @@ Describe "Sse.Coalescer" {
         }
 
         It "is the only way Start-SSEListener.ps1 reads the stream" {
-            $listenerPath = Join-Path $PSScriptRoot ".." "scripts" "Start-SSEListener.ps1"
+            $listenerPath = Join-Path $PSScriptRoot "..\scripts\Start-SSEListener.ps1"
             $content = Get-Content $listenerPath -Raw
             $content | Should -Match 'Read-SseStreamLine -Reader \$reader'
             $content | Should -Not -Match '\$reader\.(ReadLine\(|EndOfStream)'
@@ -548,7 +548,7 @@ Describe "Sse.Coalescer" {
     # -------------------------------------------------------------------------
     Context "OpenPathConfig.Model.ps1 - sseUpdateCooldown normalisation" {
         BeforeAll {
-            . (Join-Path $PSScriptRoot ".." "lib" "internal" "OpenPathConfig.Model.ps1")
+            . (Join-Path $PSScriptRoot "..\lib\internal\OpenPathConfig.Model.ps1")
         }
 
         It "Defaults sseUpdateCooldown to 10 when absent" {

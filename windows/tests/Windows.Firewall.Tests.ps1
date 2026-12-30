@@ -2,19 +2,19 @@ Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
 
 Describe "Firewall Module" {
     BeforeAll {
-        $modulePath = Join-Path $PSScriptRoot ".." "lib"
+        $modulePath = Join-Path $PSScriptRoot "..\lib"
         Import-Module "$modulePath\Firewall.psm1" -Force -ErrorAction SilentlyContinue
     }
 
     Context "Test-FirewallActive" {
-        It "Returns a boolean value" -Skip:(-not $IsWindows) {
+        It "Returns a boolean value" -Skip:($env:OS -ne 'Windows_NT') {
             $result = Test-FirewallActive
             $result | Should -BeOfType [bool]
         }
     }
 
     Context "Get-FirewallStatus" {
-        It "Returns a hashtable with expected keys" -Skip:(-not $IsWindows) {
+        It "Returns a hashtable with expected keys" -Skip:($env:OS -ne 'Windows_NT') {
             $status = Get-FirewallStatus
             $status | Should -Not -BeNullOrEmpty
             $status.TotalRules | Should -Not -BeNullOrEmpty
@@ -25,8 +25,8 @@ Describe "Firewall Module" {
 
     Context "Firewall cleanup manifest" {
         It "Creates OpenPath grouped rules and removes by manifest and DNS prefix" {
-            $policyPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Firewall.Policy.ps1"
-            $statePath = Join-Path $PSScriptRoot ".." "lib" "internal" "Firewall.State.ps1"
+            $policyPath = Join-Path $PSScriptRoot "..\lib\internal\Firewall.Policy.ps1"
+            $statePath = Join-Path $PSScriptRoot "..\lib\internal\Firewall.State.ps1"
             $policyContent = Get-Content $policyPath -Raw
             $stateContent = Get-Content $statePath -Raw
 
@@ -43,7 +43,7 @@ Describe "Firewall Module" {
             )
             # Bulk removal by prefix lives in the Firewall.Teardown.ps1 leaf (2026-11-17
             # reversion owners): one selector Get and a pipeline Remove.
-            $teardownContent = Get-Content (Join-Path $PSScriptRoot ".." "lib" "internal" "Firewall.Teardown.ps1") -Raw
+            $teardownContent = Get-Content (Join-Path $PSScriptRoot "..\lib\internal\Firewall.Teardown.ps1") -Raw
             Assert-ContentContainsAll -Content $teardownContent -Needles @(
                 'Get-NetFirewallRule -DisplayName "$RulePrefix-*"',
                 'Remove-NetFirewallRule -ErrorAction Stop'
@@ -63,7 +63,7 @@ Describe "Firewall Module" {
 
             $raw = Get-Content $manifestPath -Raw
             $raw.TrimStart() | Should -Match '^\['
-            $parsed = @($raw | ConvertFrom-Json)
+            $parsed = @(($raw | ConvertFrom-Json))
 
             $parsed.Count | Should -Be 3
             $parsed | Should -Contain 'OpenPath-DNS-Allow-Loopback-TCP'
@@ -125,7 +125,7 @@ Describe "Firewall Module" {
                 Complete-OpenPathFirewallManifestBatch
             }
 
-            $parsed = @(Get-Content $manifestPath -Raw | ConvertFrom-Json)
+            $parsed = @((Get-Content $manifestPath -Raw | ConvertFrom-Json))
             $parsed | Should -Be @('OpenPath-DNS-A', 'OpenPath-DNS-B')
             Get-ChildItem -Path $TestDrive -Filter '*.tmp' | Should -BeNullOrEmpty
         }
@@ -170,7 +170,7 @@ Describe "Firewall Module" {
         }
 
         It "Set-OpenPathFirewall owns the batch and flushes it in a finally block" {
-            $policyPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Firewall.Policy.ps1"
+            $policyPath = Join-Path $PSScriptRoot "..\lib\internal\Firewall.Policy.ps1"
             $policyContent = Get-Content $policyPath -Raw
 
             $policyContent | Should -Match '\$ownsFirewallManifestBatch\s*=\s*Start-OpenPathFirewallManifestBatch'
@@ -310,21 +310,21 @@ Describe "Firewall Module" {
             $result = Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' -AcrylicPath 'C:\OpenPath\Acrylic DNS Proxy'
             $result | Should -BeTrue
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     (Test-FirewallRuleTargetsAddress $_ '4.4.4.4') -and $_.RemotePort -eq '443' -and $_.Protocol -eq 'TCP'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     (Test-FirewallRuleTargetsAddress $_ '4.4.4.4') -and $_.RemotePort -eq '443' -and $_.Protocol -eq 'UDP'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     (Test-FirewallRuleTargetsAddress $_ '5.5.5.5') -and $_.RemotePort -eq '443' -and $_.Protocol -eq 'TCP'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     (Test-FirewallRuleTargetsAddress $_ '5.5.5.5') -and $_.RemotePort -eq '443' -and $_.Protocol -eq 'UDP'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
         }
 
         It "Groups the resolver blocks into one rule per protocol and port" {
@@ -365,13 +365,13 @@ Describe "Firewall Module" {
 
             foreach ($resolverIp in @('2001:4860:4860::8888', '2606:4700:4700::1111')) {
                 foreach ($protocol in @('TCP', 'UDP')) {
-                    (@(Get-CapturedFirewallRules) | Where-Object {
+                    @((@(Get-CapturedFirewallRules) | Where-Object {
                             (Test-FirewallRuleTargetsAddress $_ $resolverIp) -and $_.RemotePort -eq '443' -and $_.Protocol -eq $protocol
-                        }).Count | Should -Be 1
+                        })).Count | Should -Be 1
 
-                    (@(Get-CapturedFirewallRules) | Where-Object {
+                    @((@(Get-CapturedFirewallRules) | Where-Object {
                             (Test-FirewallRuleTargetsAddress $_ $resolverIp) -and $_.RemotePort -eq '53' -and $_.Protocol -eq $protocol
-                        }).Count | Should -Be 1
+                        })).Count | Should -Be 1
                 }
             }
         }
@@ -397,18 +397,18 @@ Describe "Firewall Module" {
                 $upstreamDoh[0].Action | Should -Be 'Block'
                 $upstreamDoh[0].Program | Should -BeNullOrEmpty
             }
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     (Test-FirewallRuleTargetsAddress $_ '8.8.8.8') -and $_.RemotePort -eq '53' -and $_.Program
-                }).Count | Should -BeGreaterThan 0
-            (@(Get-CapturedFirewallRules) | Where-Object { (Test-FirewallRuleTargetsAddress $_ 'invalid-ip') -and $_.RemotePort -eq '443' }).Count | Should -Be 0
+                })).Count | Should -BeGreaterThan 0
+            @((@(Get-CapturedFirewallRules) | Where-Object { (Test-FirewallRuleTargetsAddress $_ 'invalid-ip') -and $_.RemotePort -eq '443' })).Count | Should -Be 0
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     (Test-FirewallRuleTargetsAddress $_ '6.6.6.6') -and $_.RemotePort -eq '443' -and $_.Protocol -eq 'TCP'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     (Test-FirewallRuleTargetsAddress $_ '6.6.6.6') -and $_.RemotePort -eq '443' -and $_.Protocol -eq 'UDP'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
         }
 
         It "Blocks the proven Cloudflare DoH bypass class while leaving Acrylic upstream DNS allowed" {
@@ -429,27 +429,27 @@ Describe "Firewall Module" {
             # curl.exe --resolve "cloudflare-dns.com:443:1.1.1.1" https://cloudflare-dns.com/dns-query
             foreach ($cloudflareResolver in @('1.1.1.1', '1.0.0.1')) {
                 foreach ($protocol in @('TCP', 'UDP')) {
-                    (@(Get-CapturedFirewallRules) | Where-Object {
+                    @((@(Get-CapturedFirewallRules) | Where-Object {
                             (Test-FirewallRuleTargetsAddress $_ $cloudflareResolver) -and $_.RemotePort -eq '443' -and $_.Protocol -eq $protocol -and $_.Action -eq 'Block'
-                        }).Count | Should -Be 1
+                        })).Count | Should -Be 1
 
-                    (@(Get-CapturedFirewallRules) | Where-Object {
+                    @((@(Get-CapturedFirewallRules) | Where-Object {
                             (Test-FirewallRuleTargetsAddress $_ $cloudflareResolver) -and $_.RemotePort -eq '53' -and $_.Protocol -eq $protocol -and $_.Action -eq 'Block'
-                        }).Count | Should -Be 1
+                        })).Count | Should -Be 1
                 }
             }
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     $_.DisplayName -eq 'OpenPath-DNS-Allow-Upstream-UDP' -and (Test-FirewallRuleTargetsAddress $_ '8.8.8.8') -and $_.RemotePort -eq '53' -and $_.Program -like '*AcrylicService.exe'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     $_.DisplayName -eq 'OpenPath-DNS-Allow-Upstream-TCP' -and (Test-FirewallRuleTargetsAddress $_ '8.8.8.8') -and $_.RemotePort -eq '53' -and $_.Program -like '*AcrylicService.exe'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     (Test-FirewallRuleTargetsAddress $_ '8.8.8.8') -and $_.RemotePort -eq '53' -and $_.Action -eq 'Block' -and $_.Program -notlike '*AcrylicService.exe'
-                }).Count | Should -BeGreaterThan 0
+                })).Count | Should -BeGreaterThan 0
         }
 
         It "Does not create DoH 443 rules when DoH IP blocking is disabled" {
@@ -464,7 +464,7 @@ Describe "Firewall Module" {
             $result = Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' -AcrylicPath 'C:\OpenPath\Acrylic DNS Proxy'
             $result | Should -BeTrue
 
-            (@(Get-CapturedFirewallRules) | Where-Object { $_.DisplayName -like '*Block-DoH*' -and $_.RemotePort -eq '443' }).Count | Should -Be 0
+            @((@(Get-CapturedFirewallRules) | Where-Object { $_.DisplayName -like '*Block-DoH*' -and $_.RemotePort -eq '443' })).Count | Should -Be 0
         }
 
         It "Creates targeted DNS/53 bypass blocks instead of a global port 53 block" {
@@ -479,16 +479,16 @@ Describe "Firewall Module" {
             $result = Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' -AcrylicPath 'C:\OpenPath\Acrylic DNS Proxy'
             $result | Should -BeTrue
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     (Test-FirewallRuleTargetsAddress $_ '4.4.4.4') -and $_.RemotePort -eq '53' -and $_.Protocol -eq 'TCP'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     (Test-FirewallRuleTargetsAddress $_ '4.4.4.4') -and $_.RemotePort -eq '53' -and $_.Protocol -eq 'UDP'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object { $_.DisplayName -eq 'OpenPath-DNS-Block-DNS-UDP' }).Count | Should -Be 0
-            (@(Get-CapturedFirewallRules) | Where-Object { $_.DisplayName -eq 'OpenPath-DNS-Block-DNS-TCP' }).Count | Should -Be 0
+            @((@(Get-CapturedFirewallRules) | Where-Object { $_.DisplayName -eq 'OpenPath-DNS-Block-DNS-UDP' })).Count | Should -Be 0
+            @((@(Get-CapturedFirewallRules) | Where-Object { $_.DisplayName -eq 'OpenPath-DNS-Block-DNS-TCP' })).Count | Should -Be 0
         }
 
         It "Blocks all IPv6 DNS using valid /1 halves instead of the Windows-rejected ::/0 prefix" {
@@ -506,7 +506,7 @@ Describe "Firewall Module" {
             $result = Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' -AcrylicPath 'C:\OpenPath\Acrylic DNS Proxy'
             $result | Should -BeTrue
 
-            $dns6Blocks = @(Get-CapturedFirewallRules) | Where-Object { $_.DisplayName -like '*Block-DefaultDeny-DNS6-*-53' }
+            $dns6Blocks = @(@(Get-CapturedFirewallRules) | Where-Object { $_.DisplayName -like '*Block-DefaultDeny-DNS6-*-53' })
             $dns6Blocks.Count | Should -Be 2
             foreach ($rule in $dns6Blocks) {
                 $rule.RemoteAddress | Should -Match '::/1'
@@ -527,14 +527,14 @@ Describe "Firewall Module" {
             $result = Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' -AcrylicPath 'C:\OpenPath\Acrylic DNS Proxy'
             $result | Should -BeTrue
 
-            $resolverUdp443Blocks = @(Get-CapturedFirewallRules) | Where-Object {
-                $_.RemotePort -eq '443' -and $_.Protocol -eq 'UDP' -and $_.Action -eq 'Block' -and $_.RemoteAddress
-            }
+            $resolverUdp443Blocks = @(@(Get-CapturedFirewallRules) | Where-Object {
+                    $_.RemotePort -eq '443' -and $_.Protocol -eq 'UDP' -and $_.Action -eq 'Block' -and $_.RemoteAddress
+                })
             $resolverUdp443Blocks.Count | Should -BeGreaterThan 0
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     $_.RemotePort -eq '443' -and $_.Protocol -eq 'UDP' -and $_.Action -eq 'Block' -and -not $_.RemoteAddress
-                }).Count | Should -Be 0
+                })).Count | Should -Be 0
         }
 
         It "Creates TCP and UDP allow rules for Acrylic upstream DNS" {
@@ -551,13 +551,13 @@ Describe "Firewall Module" {
             $result = Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' -AcrylicPath 'C:\OpenPath\Acrylic DNS Proxy'
             $result | Should -BeTrue
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     $_.DisplayName -eq 'OpenPath-DNS-Allow-Upstream-UDP' -and (Test-FirewallRuleTargetsAddress $_ '8.8.8.8') -and $_.RemotePort -eq '53'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     $_.DisplayName -eq 'OpenPath-DNS-Allow-Upstream-TCP' -and (Test-FirewallRuleTargetsAddress $_ '8.8.8.8') -and $_.RemotePort -eq '53'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
         }
     }
 
@@ -587,8 +587,8 @@ Describe "Firewall Module" {
             $vpnRules.Count | Should -BeGreaterThan 0
             $torPorts.Count | Should -BeGreaterThan 0
 
-            ($vpnRules | Where-Object { $_.Protocol -eq 'UDP' -and $_.Port -eq 1194 }).Count | Should -Be 1
-            ($vpnRules | Where-Object { $_.Protocol -eq 'TCP' -and $_.Port -eq 1723 }).Count | Should -Be 1
+            @(($vpnRules | Where-Object { $_.Protocol -eq 'UDP' -and $_.Port -eq 1194 })).Count | Should -Be 1
+            @(($vpnRules | Where-Object { $_.Protocol -eq 'TCP' -and $_.Port -eq 1723 })).Count | Should -Be 1
             @($torPorts) | Should -Contain 9001
             @($torPorts) | Should -Contain 9030
         }
@@ -612,23 +612,23 @@ Describe "Firewall Module" {
             $result = Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' -AcrylicPath 'C:\OpenPath\Acrylic DNS Proxy'
             $result | Should -BeTrue
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     $_.DisplayName -like '*Block-VPN*' -and $_.Protocol -eq 'TCP' -and $_.RemotePort -eq '9443'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     $_.DisplayName -like '*Block-VPN*' -and $_.Protocol -eq 'UDP' -and $_.RemotePort -eq '5555'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     $_.DisplayName -like '*Block-Tor-10001' -and $_.Protocol -eq 'TCP' -and $_.RemotePort -eq '10001'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     $_.DisplayName -like '*Block-Tor-10002' -and $_.Protocol -eq 'TCP' -and $_.RemotePort -eq '10002'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object { $_.DisplayName -like '*Block-Tor-9001' }).Count | Should -Be 0
+            @((@(Get-CapturedFirewallRules) | Where-Object { $_.DisplayName -like '*Block-Tor-9001' })).Count | Should -Be 0
         }
 
         It "Skips invalid VPN/Tor custom entries and keeps valid ones" {
@@ -643,27 +643,27 @@ Describe "Firewall Module" {
             $result = Set-OpenPathFirewall -UpstreamDNS '8.8.8.8' -AcrylicPath 'C:\OpenPath\Acrylic DNS Proxy'
             $result | Should -BeTrue
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     $_.DisplayName -like '*Block-VPN*' -and $_.Protocol -eq 'UDP' -and $_.RemotePort -eq '6000'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     $_.DisplayName -like '*Block-VPN*' -and $_.RemotePort -eq '1200'
-                }).Count | Should -Be 0
+                })).Count | Should -Be 0
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     $_.DisplayName -like '*Block-Tor-9050' -and $_.Protocol -eq 'TCP' -and $_.RemotePort -eq '9050'
-                }).Count | Should -Be 1
+                })).Count | Should -Be 1
 
-            (@(Get-CapturedFirewallRules) | Where-Object {
+            @((@(Get-CapturedFirewallRules) | Where-Object {
                     $_.DisplayName -like '*Block-Tor-70000'
-                }).Count | Should -Be 0
+                })).Count | Should -Be 0
         }
     }
 
     Context "Split DNS portal upstream firewall allow" {
         It "Extends the Acrylic allow targets with split-DNS portal upstreams" {
-            $policyPath = Join-Path $PSScriptRoot ".." "lib" "internal" "Firewall.Policy.ps1"
+            $policyPath = Join-Path $PSScriptRoot "..\lib\internal\Firewall.Policy.ps1"
             $content = Get-Content $policyPath -Raw
 
             Assert-ContentContainsAll -Content $content -Needles @(
@@ -675,7 +675,7 @@ Describe "Firewall Module" {
 
     Context "openpathd DNS allow rules" {
         BeforeAll {
-            if (-not $IsWindows) {
+            if ($env:OS -ne 'Windows_NT') {
                 function global:Get-NetFirewallRule { param([string]$DisplayName) }
                 function global:Get-NetFirewallAddressFilter { param([Parameter(ValueFromPipeline = $true)][ciminstance]$AssociatedNetFirewallRule) }
             }
@@ -1963,6 +1963,59 @@ Describe "Firewall Module" {
         It "reports no blocked connections in one line" {
             $lines = InModuleScope Firewall { @(Format-OpenPathEgressFloorReport -Connections @()) }
             $lines | Should -Be @('No blocked outbound connections recorded.')
+        }
+    }
+}
+
+Describe "Get-FirewallStatus single rule counting" {
+    It "Counts a single rule object in every status field" {
+        InModuleScope Firewall {
+            Mock Get-NetFirewallRule {
+                [pscustomobject]@{
+                    DisplayName = 'OpenPath-DNS-Allow-Loopback-TCP'
+                    Enabled     = $true
+                    Action      = 'Allow'
+                }
+            }
+            Mock Test-FirewallActive { $true }
+
+            $status = Get-FirewallStatus
+
+            $status.TotalRules | Should -Be 1
+            $status.EnabledRules | Should -Be 1
+            $status.BlockRules | Should -Be 0
+            $status.AllowRules | Should -Be 1
+        }
+    }
+
+    It "Counts only enabled rules when Enabled carries a real enum value" {
+        if (-not ('OpenPathTestFirewallEnabled' -as [type])) {
+            Add-Type -TypeDefinition 'public enum OpenPathTestFirewallEnabled { True = 1, False = 2 }'
+        }
+        $enabledValue = [OpenPathTestFirewallEnabled]::True
+        $disabledValue = [OpenPathTestFirewallEnabled]::False
+        InModuleScope Firewall -Parameters @{ EnabledValue = $enabledValue; DisabledValue = $disabledValue } {
+            param($EnabledValue, $DisabledValue)
+            Mock Get-NetFirewallRule {
+                @(
+                    [pscustomobject]@{
+                        DisplayName = 'OpenPath-DNS-Allow-A'
+                        Enabled     = $EnabledValue
+                        Action      = 'Allow'
+                    },
+                    [pscustomobject]@{
+                        DisplayName = 'OpenPath-DNS-Allow-B'
+                        Enabled     = $DisabledValue
+                        Action      = 'Allow'
+                    }
+                )
+            }
+            Mock Test-FirewallActive { $false }
+
+            $status = Get-FirewallStatus
+
+            $status.TotalRules | Should -Be 2
+            $status.EnabledRules | Should -Be 1
         }
     }
 }

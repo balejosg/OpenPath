@@ -19,7 +19,7 @@ if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted' -or $env:OPENPATH_CONTRACT_REAL_FI
         'windows/tests/Windows.ContractScenarios.Tests.ps1.')
 }
 
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..' '..')).Path
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 Set-Location $repoRoot
 
 if (-not [System.IO.Path]::IsPathRooted($ResultsPath)) {
@@ -43,7 +43,7 @@ if ($null -eq $availablePester -or $availablePester.Version -lt $minimumPesterVe
 Import-Module Pester -MinimumVersion $minimumPesterVersion -MaximumVersion $maximumPesterVersion -ErrorAction Stop
 
 $config = New-PesterConfiguration
-$config.Run.Path = @((Join-Path $repoRoot 'tests' 'e2e' 'Windows-ContractScenarios.Tests.ps1'))
+$config.Run.Path = @((Join-Path $repoRoot 'tests\e2e\Windows-ContractScenarios.Tests.ps1'))
 $config.Run.PassThru = $true
 $config.Output.Verbosity = 'Detailed'
 $config.TestResult.Enabled = $true

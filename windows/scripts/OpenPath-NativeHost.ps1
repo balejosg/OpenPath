@@ -226,7 +226,11 @@ function Write-NativeHostLog {
         try {
             $logInfo = New-Object System.IO.FileInfo($script:LogPath)
             if ($logInfo.Exists -and $logInfo.Length -ge $script:LogMaxBytes) {
-                [System.IO.File]::Move($script:LogPath, "$($script:LogPath).1", $true)
+                $rotatedLogPath = "$($script:LogPath).1"
+                if ([System.IO.File]::Exists($rotatedLogPath)) {
+                    [System.IO.File]::Delete($rotatedLogPath)
+                }
+                [System.IO.File]::Move($script:LogPath, $rotatedLogPath)
             }
         }
         catch {

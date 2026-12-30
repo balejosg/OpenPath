@@ -1,17 +1,17 @@
 # OpenPath Windows browser Chromium policy tests
 
 Import-Module (Join-Path $PSScriptRoot "TestHelpers.psm1") -Force
-$modulePath = Join-Path $PSScriptRoot ".." "lib"
+$modulePath = Join-Path $PSScriptRoot "..\lib"
 Import-Module "$modulePath\Browser.psm1" -Force -Global -ErrorAction Stop
 
 Describe "Browser Module - Chromium Policy" {
     BeforeAll {
-        $browserModulePath = Join-Path (Join-Path $PSScriptRoot ".." "lib") "Browser.psm1"
+        $browserModulePath = Join-Path (Join-Path $PSScriptRoot "..\lib") "Browser.psm1"
         Import-Module $browserModulePath -Force -Global -ErrorAction Stop
     }
 
     Context "Set-ChromePolicy" {
-        It "Does not throw with empty blocked paths" -Skip:((-not $IsWindows) -or -not (Test-IsAdmin)) {
+        It "Does not throw with empty blocked paths" -Skip:(($env:OS -ne 'Windows_NT') -or -not (Test-IsAdmin)) {
             { Set-ChromePolicy -BlockedPaths @() } | Should -Not -Throw
         }
 
