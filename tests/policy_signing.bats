@@ -68,6 +68,147 @@ teardown() {
     [ "$(cat "$seq_file")" = "2" ]
 }
 
+@test "startup policy stays byte-identical when a learned domain is added" {
+    local key_file="$ETC_CONFIG_DIR/policy-signing-key.pem"
+    local seq_file="$ETC_CONFIG_DIR/policy-signing-seq"
+    local out_file="$VAR_STATE_DIR/signed-policy.json"
+    local overlay="$VAR_STATE_DIR/runtime-dependency-overlay.json"
+    local tp_one="$TMP_DIR/third-party-one.json"
+    local tp_two="$TMP_DIR/third-party-two.json"
+
+    printf '%s' '{"appliedGeneration":1,"entries":[{"dependencyHost":"one.example.net","generation":1}]}' > "$overlay"
+    run python3 "$REPO_ROOT/linux/libexec/policy-sign.py" sign-policy \
+        --key-file "$key_file" \
+        --seq-file "$seq_file" \
+        --whitelist-file "$VAR_STATE_DIR/whitelist.txt" \
+        --overlay-file "$overlay" \
+        --output-file "$out_file" \
+        --third-party-out "$tp_one"
+    [ "$status" -eq 0 ]
+
+    printf '%s' '{"appliedGeneration":1,"entries":[{"dependencyHost":"one.example.net","generation":1},{"dependencyHost":"two.example.net","generation":1}]}' > "$overlay"
+    run python3 "$REPO_ROOT/linux/libexec/policy-sign.py" sign-policy \
+        --key-file "$key_file" \
+        --seq-file "$seq_file" \
+        --whitelist-file "$VAR_STATE_DIR/whitelist.txt" \
+        --overlay-file "$overlay" \
+        --output-file "$out_file" \
+        --third-party-out "$tp_two"
+    [ "$status" -eq 0 ]
+
+    cmp "$tp_one" "$tp_two"
+    run python3 -c 'import json,sys; tp=json.load(open(sys.argv[1])); assert tp["startupPolicy"]["embeddedOnlyDomains"] == [], tp["startupPolicy"]["embeddedOnlyDomains"]' "$tp_two"
+    [ "$status" -eq 0 ]
+}
+
+@test "learned domains are sorted in the signed policy regardless of overlay order" {
+    local key_file="$ETC_CONFIG_DIR/policy-signing-key.pem"
+    local seq_file="$ETC_CONFIG_DIR/policy-signing-seq"
+    local overlay="$VAR_STATE_DIR/runtime-dependency-overlay.json"
+    local out_one="$TMP_DIR/signed-one.json"
+    local out_two="$TMP_DIR/signed-two.json"
+
+    printf '%s' '{"appliedGeneration":1,"entries":[{"dependencyHost":"zeta.example.net","generation":1},{"dependencyHost":"alpha.example.net","generation":1},{"dependencyHost":"zeta.example.net","generation":1}]}' > "$overlay"
+    run python3 "$REPO_ROOT/linux/libexec/policy-sign.py" sign-policy \
+        --key-file "$key_file" \
+        --seq-file "$seq_file" \
+        --whitelist-file "$VAR_STATE_DIR/whitelist.txt" \
+        --overlay-file "$overlay" \
+        --output-file "$out_one"
+    [ "$status" -eq 0 ]
+
+    printf '%s' '{"appliedGeneration":1,"entries":[{"dependencyHost":"alpha.example.net","generation":1},{"dependencyHost":"zeta.example.net","generation":1}]}' > "$overlay"
+    run python3 "$REPO_ROOT/linux/libexec/policy-sign.py" sign-policy \
+        --key-file "$key_file" \
+        --seq-file "$seq_file" \
+        --whitelist-file "$VAR_STATE_DIR/whitelist.txt" \
+        --overlay-file "$overlay" \
+        --output-file "$out_two"
+    [ "$status" -eq 0 ]
+
+    run python3 -c '
+import base64, json, sys
+def load(path):
+    env = json.load(open(path))
+    data = env["payloadB64Url"]
+    data += "=" * ((-len(data)) % 4)
+    return json.loads(base64.urlsafe_b64decode(data))
+a = load(sys.argv[1])
+b = load(sys.argv[2])
+assert a["embeddedOnlyDomains"] == ["alpha.example.net", "zeta.example.net"], a["embeddedOnlyDomains"]
+assert b["embeddedOnlyDomains"] == ["alpha.example.net", "zeta.example.net"], b["embeddedOnlyDomains"]
+assert a["policyVersion"] == b["policyVersion"], (a["policyVersion"], b["policyVersion"])
+' "$out_one" "$out_two"
+    [ "$status" -eq 0 ]
+}
+
+@test "a new learned domain changes the signed policyVersion and a new blocked path changes startup policy" {
+    local key_file="$ETC_CONFIG_DIR/policy-signing-key.pem"
+    local seq_file="$ETC_CONFIG_DIR/policy-signing-seq"
+    local overlay="$VAR_STATE_DIR/runtime-dependency-overlay.json"
+    local out_one="$TMP_DIR/signed-one.json"
+    local out_two="$TMP_DIR/signed-two.json"
+    local out_three="$TMP_DIR/signed-three.json"
+    local tp_two="$TMP_DIR/third-party-two.json"
+    local tp_three="$TMP_DIR/third-party-three.json"
+
+    printf '%s' '{"appliedGeneration":1,"entries":[{"dependencyHost":"one.example.net","generation":1}]}' > "$overlay"
+    run python3 "$REPO_ROOT/linux/libexec/policy-sign.py" sign-policy \
+        --key-file "$key_file" \
+        --seq-file "$seq_file" \
+        --whitelist-file "$VAR_STATE_DIR/whitelist.txt" \
+        --overlay-file "$overlay" \
+        --output-file "$out_one"
+    [ "$status" -eq 0 ]
+
+    printf '%s' '{"appliedGeneration":1,"entries":[{"dependencyHost":"one.example.net","generation":1},{"dependencyHost":"two.example.net","generation":1}]}' > "$overlay"
+    run python3 "$REPO_ROOT/linux/libexec/policy-sign.py" sign-policy \
+        --key-file "$key_file" \
+        --seq-file "$seq_file" \
+        --whitelist-file "$VAR_STATE_DIR/whitelist.txt" \
+        --overlay-file "$overlay" \
+        --output-file "$out_two" \
+        --third-party-out "$tp_two"
+    [ "$status" -eq 0 ]
+
+    run python3 -c '
+import base64, json, sys
+def load(path):
+    env = json.load(open(path))
+    data = env["payloadB64Url"]
+    data += "=" * ((-len(data)) % 4)
+    return json.loads(base64.urlsafe_b64decode(data))
+a = load(sys.argv[1])
+b = load(sys.argv[2])
+assert a["policyVersion"] != b["policyVersion"], (a["policyVersion"], b["policyVersion"])
+assert "two.example.net" in b["embeddedOnlyDomains"], b["embeddedOnlyDomains"]
+' "$out_one" "$out_two"
+    [ "$status" -eq 0 ]
+
+    cat > "$VAR_STATE_DIR/whitelist.txt" <<'EOF'
+## WHITELIST
+example.edu
+## BLOCKED-PATHS
+example.edu/games*
+example.edu/new-path*
+## ALLOWED-PATHS
+docs.example.edu/guide*
+## BLOCKED-SUBDOMAINS
+ads.example.edu
+EOF
+    run python3 "$REPO_ROOT/linux/libexec/policy-sign.py" sign-policy \
+        --key-file "$key_file" \
+        --seq-file "$seq_file" \
+        --whitelist-file "$VAR_STATE_DIR/whitelist.txt" \
+        --overlay-file "$overlay" \
+        --output-file "$out_three" \
+        --third-party-out "$tp_three"
+    [ "$status" -eq 0 ]
+
+    run cmp "$tp_two" "$tp_three"
+    [ "$status" -ne 0 ]
+}
+
 @test "browser-json.py sets and removes 3rdparty.Extensions entry without touching foreign extensions" {
     local policies_file="$TMP_DIR/policies.json"
     local tp_file="$TMP_DIR/tp.json"

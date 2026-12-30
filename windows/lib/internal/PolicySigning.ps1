@@ -473,7 +473,9 @@ function New-OpenPathPolicySnapshotPayload {
     param(
         [AllowNull()][object]$Config = $null,
         [string]$WhitelistPath = '',
-        [string]$OpenPathRoot = ''
+        [string]$OpenPathRoot = '',
+        # Startup policy omits learned domains so navigation alone never rewrites Firefox policy.
+        [switch]$OmitLearnedDomains
     )
 
     if (-not $OpenPathRoot) {
@@ -539,9 +541,11 @@ function New-OpenPathPolicySnapshotPayload {
         }
     }
 
-    $embeddedOnlyDomains = @()
+    # Learned domains are sorted ordinally after the overlay-order cap so a
+    # reorder alone cannot change policyVersion; startup policy omits them.
+    $embeddedOnlyDomains = [string[]]@()
     $overlayPath = Get-OpenPathCapabilityStoragePath -Name RuntimeDependencyOverlay -OpenPathRoot $OpenPathRoot
-    if (Test-Path -LiteralPath $overlayPath -PathType Leaf) {
+    if (-not $OmitLearnedDomains -and (Test-Path -LiteralPath $overlayPath -PathType Leaf)) {
         try {
             $overlay = Get-Content -LiteralPath $overlayPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
             $appliedGen = $null
@@ -573,9 +577,12 @@ function New-OpenPathPolicySnapshotPayload {
                 }
             }
             $embeddedOnlyDomains = [string[]]$embeddedList.ToArray()
+            if ($embeddedOnlyDomains.Length -gt 1) {
+                [Array]::Sort($embeddedOnlyDomains, [System.StringComparer]::Ordinal)
+            }
         }
         catch {
-            $embeddedOnlyDomains = @()
+            $embeddedOnlyDomains = [string[]]@()
         }
     }
 
@@ -640,6 +647,8 @@ function Sync-OpenPathSignedPolicyEnvelope {
     $keyPath = Get-OpenPathCapabilityStoragePath -Name PolicySigningKey -OpenPathRoot $OpenPathRoot
     Write-OpenPathPolicySigningFileAtomic -Path $keyPath -Content ($keyRecord | ConvertTo-Json -Depth 4 -Compress) -AclProfile 'RestrictedRoot'
 
+    # The signed envelope keeps learned domains, sorted ordinally, so a new domain
+    # still advances policyVersion without reacting to order changes.
     $snapshot = New-OpenPathPolicySnapshotPayload -Config $Config -WhitelistPath $WhitelistPath -OpenPathRoot $OpenPathRoot
     $nowUtc = [DateTimeOffset]::UtcNow
     $expiresUtc = $nowUtc.AddSeconds([Math]::Max($TtlSeconds, 30))
@@ -722,7 +731,9 @@ function New-OpenPathFirefoxThirdPartyPolicyObject {
         }
     }
 
-    $snapshot = New-OpenPathPolicySnapshotPayload -Config $Config -WhitelistPath $WhitelistPath -OpenPathRoot $OpenPathRoot
+    # Startup policy deliberately omits learned domains: they never affect the
+    # applied rules, and including them would rewrite Firefox policy on navigation.
+    $snapshot = New-OpenPathPolicySnapshotPayload -Config $Config -WhitelistPath $WhitelistPath -OpenPathRoot $OpenPathRoot -OmitLearnedDomains
     return [ordered]@{
         schemaVersion      = 1
         managed            = $true

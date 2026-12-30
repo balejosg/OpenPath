@@ -143,4 +143,128 @@ ignored.example.invalid
         @($snapshot.blockedPaths) | Should -Be @('example.edu/games*')
         @($snapshot.blockedSubdomains) | Should -Be @('ads.example.edu')
     }
+
+    It 'keeps the startup policy identical when learned domains change' {
+        $overlayPath = Join-Path $script:TempRoot 'data\runtime-dependency-overlay.json'
+        $cfg = [pscustomobject]@{ firefoxNativeHostTrustDisabled = $false }
+
+        @{
+            appliedGeneration = 1
+            entries = @(
+                @{ dependencyHost = 'one.example.net'; generation = 1 }
+            )
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $overlayPath -Encoding UTF8
+        $first = New-OpenPathFirefoxThirdPartyPolicyObject -Config $cfg -WhitelistPath $script:WhitelistPath -OpenPathRoot $script:TempRoot -NativeHostExpected $true |
+            ConvertTo-Json -Depth 12 -Compress
+
+        @{
+            appliedGeneration = 1
+            entries = @(
+                @{ dependencyHost = 'one.example.net'; generation = 1 },
+                @{ dependencyHost = 'two.example.net'; generation = 1 }
+            )
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $overlayPath -Encoding UTF8
+        $second = New-OpenPathFirefoxThirdPartyPolicyObject -Config $cfg -WhitelistPath $script:WhitelistPath -OpenPathRoot $script:TempRoot -NativeHostExpected $true |
+            ConvertTo-Json -Depth 12 -Compress
+
+        $first | Should -Be $second
+        $first | Should -Match '"embeddedOnlyDomains":\[\]'
+    }
+
+    It 'orders learned domains ordinally and stabilizes the signed policyVersion' {
+        $overlayPath = Join-Path $script:TempRoot 'data\runtime-dependency-overlay.json'
+
+        @{
+            appliedGeneration = 1
+            entries = @(
+                @{ dependencyHost = 'zeta.example.net'; generation = 1 },
+                @{ dependencyHost = 'alpha.example.net'; generation = 1 },
+                @{ dependencyHost = 'zeta.example.net'; generation = 1 }
+            )
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $overlayPath -Encoding UTF8
+        $first = New-OpenPathPolicySnapshotPayload -WhitelistPath $script:WhitelistPath -OpenPathRoot $script:TempRoot
+
+        @{
+            appliedGeneration = 1
+            entries = @(
+                @{ dependencyHost = 'alpha.example.net'; generation = 1 },
+                @{ dependencyHost = 'zeta.example.net'; generation = 1 }
+            )
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $overlayPath -Encoding UTF8
+        $second = New-OpenPathPolicySnapshotPayload -WhitelistPath $script:WhitelistPath -OpenPathRoot $script:TempRoot
+
+        @($first.embeddedOnlyDomains) -join ',' | Should -Be 'alpha.example.net,zeta.example.net'
+        @($second.embeddedOnlyDomains) -join ',' | Should -Be 'alpha.example.net,zeta.example.net'
+        $first.policyVersion | Should -Be $second.policyVersion
+    }
+
+    It 'advances the signed policyVersion and includes a new learned domain' {
+        $overlayPath = Join-Path $script:TempRoot 'data\runtime-dependency-overlay.json'
+
+        @{
+            appliedGeneration = 1
+            entries = @(
+                @{ dependencyHost = 'one.example.net'; generation = 1 }
+            )
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $overlayPath -Encoding UTF8
+        $envOne = Sync-OpenPathSignedPolicyEnvelope -WhitelistPath $script:WhitelistPath -OpenPathRoot $script:TempRoot
+        $payloadOne = [System.Text.Encoding]::UTF8.GetString((ConvertFrom-OpenPathBase64Url -Text $envOne.payloadB64Url)) | ConvertFrom-Json
+
+        @{
+            appliedGeneration = 1
+            entries = @(
+                @{ dependencyHost = 'one.example.net'; generation = 1 },
+                @{ dependencyHost = 'two.example.net'; generation = 1 }
+            )
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $overlayPath -Encoding UTF8
+        $envTwo = Sync-OpenPathSignedPolicyEnvelope -WhitelistPath $script:WhitelistPath -OpenPathRoot $script:TempRoot
+        $payloadTwo = [System.Text.Encoding]::UTF8.GetString((ConvertFrom-OpenPathBase64Url -Text $envTwo.payloadB64Url)) | ConvertFrom-Json
+
+        $payloadTwo.policyVersion | Should -Not -Be $payloadOne.policyVersion
+        @($payloadOne.embeddedOnlyDomains) | Should -Not -Contain 'two.example.net'
+        @($payloadTwo.embeddedOnlyDomains) | Should -Contain 'two.example.net'
+    }
+
+    It 'changes the startup policy object when a whitelist rule is added' {
+        $cfg = [pscustomobject]@{ firefoxNativeHostTrustDisabled = $false }
+        $before = New-OpenPathFirefoxThirdPartyPolicyObject -Config $cfg -WhitelistPath $script:WhitelistPath -OpenPathRoot $script:TempRoot -NativeHostExpected $true |
+            ConvertTo-Json -Depth 12 -Compress
+
+        @(
+            '## WHITELIST'
+            'example.edu'
+            '## BLOCKED-PATHS'
+            'example.edu/games*'
+            'example.edu/new-rule*'
+            '## ALLOWED-PATHS'
+            'docs.example.edu/guide*'
+            '## BLOCKED-SUBDOMAINS'
+            'ads.example.edu'
+        ) | Set-Content -LiteralPath $script:WhitelistPath -Encoding UTF8
+
+        $after = New-OpenPathFirefoxThirdPartyPolicyObject -Config $cfg -WhitelistPath $script:WhitelistPath -OpenPathRoot $script:TempRoot -NativeHostExpected $true |
+            ConvertTo-Json -Depth 12 -Compress
+
+        $after | Should -Not -Be $before
+    }
+
+    It 'keeps the newest 300 overlay domains before ordinal sorting' {
+        $overlayPath = Join-Path $script:TempRoot 'data\runtime-dependency-overlay.json'
+        $entries = @()
+        for ($i = 1; $i -le 300; $i++) {
+            $entries += @{ dependencyHost = ('host{0:D3}.example.net' -f $i); generation = 1 }
+        }
+        $entries += @{ dependencyHost = 'aaa.example.net'; generation = 1 }
+        @{
+            appliedGeneration = 1
+            entries = @($entries)
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $overlayPath -Encoding UTF8
+
+        $snapshot = New-OpenPathPolicySnapshotPayload -WhitelistPath $script:WhitelistPath -OpenPathRoot $script:TempRoot
+
+        @($snapshot.embeddedOnlyDomains).Count | Should -Be 300
+        @($snapshot.embeddedOnlyDomains) | Should -Contain 'host001.example.net'
+        @($snapshot.embeddedOnlyDomains) | Should -Contain 'host300.example.net'
+        @($snapshot.embeddedOnlyDomains) | Should -Not -Contain 'aaa.example.net'
+    }
 }

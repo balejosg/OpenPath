@@ -248,7 +248,9 @@ def parse_overlay_domains(overlay_file: Path | None, now_utc: datetime) -> list[
             result.append(host)
             if len(result) >= 300:
                 break
-        return result
+        # Cap in overlay order first so the newest domains survive, then sort
+        # ordinally so re-learning from another site cannot alter policyVersion.
+        return sorted(result)
     except Exception:
         return []
 
@@ -310,6 +312,24 @@ def next_seq(seq_file: Path) -> int:
     return nxt
 
 
+def compute_policy_version(body: dict) -> str:
+    # Hash the canonical snapshot fields, ignoring any policyVersion already attached.
+    material = {key: value for key, value in body.items() if key != "policyVersion"}
+    digest_material = json.dumps(material, separators=(",", ":"), sort_keys=True).encode(
+        "utf-8"
+    )
+    return hashlib.sha256(digest_material).hexdigest()
+
+
+def build_startup_policy(snapshot: dict) -> dict:
+    # Startup policy omits learned domains so navigation alone never rewrites
+    # Firefox policy; copy the snapshot so the signed payload stays untouched.
+    startup = dict(snapshot)
+    startup["embeddedOnlyDomains"] = []
+    startup["policyVersion"] = compute_policy_version(startup)
+    return startup
+
+
 def build_snapshot(args: argparse.Namespace, now_utc: datetime) -> dict:
     sections = parse_whitelist_sections(Path(args.whitelist_file))
     overrides = Path(args.overrides_file) if args.overrides_file else None
@@ -364,10 +384,7 @@ def build_snapshot(args: argparse.Namespace, now_utc: datetime) -> dict:
         "embeddedOnlyDomains": embedded_only_domains,
         "captivePortalDomains": portal_domains,
     }
-    digest_material = json.dumps(body, separators=(",", ":"), sort_keys=True).encode(
-        "utf-8"
-    )
-    body["policyVersion"] = hashlib.sha256(digest_material).hexdigest()
+    body["policyVersion"] = compute_policy_version(body)
     return body
 
 
@@ -425,7 +442,7 @@ def cmd_sign_policy(args: argparse.Namespace) -> int:
             "keyId": key_id,
             "publicKey": b64u_encode(raw_pub),
             "nativeHostExpected": host_expected,
-            "startupPolicy": snapshot,
+            "startupPolicy": build_startup_policy(snapshot),
         }
         write_atomic(
             Path(args.third_party_out),

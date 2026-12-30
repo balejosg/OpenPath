@@ -576,6 +576,9 @@ disable user scope. To protect against missing/broken overrides and spoofed user
    - Fields: `schemaVersion: 1`, `managed: true`, `killSwitch`, `keyId` (first 16 hex chars of
      `SHA-256(raw65PubKey)`), `publicKey` (raw 65-byte uncompressed P-256 point, base64url),
      `nativeHostExpected`, and `startupPolicy` baseline snapshot.
+   - `startupPolicy` intentionally carries an empty `embeddedOnlyDomains` list so learned
+     navigation domains never rewrite Firefox policy; only rule changes do. The signed policy
+     envelope keeps `embeddedOnlyDomains` in ordinal order.
    - Kill switch: `firefoxNativeHostTrustDisabled` in Windows `config.json` or
      `/etc/openpath/native-host-trust.conf` on Linux.
 2. **Signed policy envelopes (`signed-policy` capability, `get-signed-policy` action):**
