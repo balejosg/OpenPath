@@ -150,8 +150,11 @@ test.describe('Memory Performance', () => {
   test('no memory leaks on navigation @performance @memory', async ({ page }) => {
     await loginAsAdmin(page);
 
-    // Get initial memory
+    const c = await page.context().newCDPSession(page);
+
+    // Collect garbage before reading so we count retained memory, not pending heap cleanup.
     const getMemory = async () => {
+      await c.send('HeapProfiler.collectGarbage');
       return await page.evaluate(() => {
         if ('memory' in performance) {
           // @ts-ignore
@@ -175,13 +178,13 @@ test.describe('Memory Performance', () => {
 
     const finalMemory = await getMemory();
 
-    // Memory growth should be less than 50MB
+    // Retained memory growth after garbage collection should be less than 10MB
     const memoryGrowth = finalMemory - initialMemory;
     console.log(`Memory growth after navigation: ${memoryGrowth / 1024 / 1024}MB`);
 
     // Skip if memory API not available
     if (initialMemory > 0) {
-      expect(memoryGrowth).toBeLessThan(50 * 1024 * 1024); // 50MB
+      expect(memoryGrowth).toBeLessThan(10 * 1024 * 1024); // 10MB
     }
   });
 });
