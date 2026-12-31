@@ -211,11 +211,21 @@ const weeklySchedules = [1, 2, 3, 4, 5].map((dayOfWeek) => ({
   recurrence: 'weekly',
 }));
 
-const oneOffSchedules = [24, 48, 72].map((offset) => ({
+/** Local time on a later day, whatever the hour of the run. */
+const atLocalHour = (daysAhead: number, hour: number): string => {
+  const date = new Date(now);
+  date.setDate(date.getDate() + daysAhead);
+  date.setHours(hour, 0, 0, 0);
+  return date.toISOString();
+};
+
+// After the last weekly slot (14:00): the API rejects overlapping schedules, and
+// an overlapping block would cover the actions of the weekly one.
+const oneOffSchedules = [1, 2, 3].map((daysAhead) => ({
   ...scheduleBase,
-  id: `rr-oneoff-${String(offset)}`,
-  startAt: iso(offset),
-  endAt: iso(offset + 2),
+  id: `rr-oneoff-${String(daysAhead)}`,
+  startAt: atLocalHour(daysAhead, 15),
+  endAt: atLocalHour(daysAhead, 17),
   recurrence: 'one_off',
 }));
 
