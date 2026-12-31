@@ -119,6 +119,9 @@
   "blockedRequestSubmittedSuccess": {
     "message": "Solicitud enviada. Quedará pendiente hasta que la revisen."
   },
+  "blockedRequestApprovedOpenSite": {
+    "message": "Solicitud aprobada. Ya puedes abrir el sitio."
+  },
   "blockedRequestApprovedUpdating": {
     "message": "Solicitud aprobada. Actualizando permisos locales..."
   },

@@ -102,6 +102,7 @@ const fallbackMessages: Record<string, string> = {
   blockedTechnicalReason: 'Technical reason',
   blockedOriginPage: 'Origin page',
   blockedRequestSubmittedSuccess: 'Request sent. It remains pending until reviewed.',
+  blockedRequestApprovedOpenSite: 'Request approved. You can open the site now.',
   blockedRequestApprovedUpdating: 'Request approved. Updating local permissions...',
   blockedFallbackMessage:
     'Could not send the request.{detail} Copy the domain and tell your teacher.',

@@ -78,6 +78,7 @@ interface StoredRequestStatus {
   text?: unknown;
   type?: unknown;
   request?: Partial<Record<keyof PendingRequest, unknown>>;
+  approved?: unknown;
 }
 
 interface LocalAccessScope {
@@ -194,7 +195,8 @@ function saveRecentRequestStatus(
   domain: string,
   text: string,
   type: RequestStatusType,
-  request: PendingRequest | null = readPendingRequest(domain)
+  request: PendingRequest | null = readPendingRequest(domain),
+  approved = false
 ): void {
   try {
     getSessionStorage()?.setItem(
@@ -204,6 +206,7 @@ function saveRecentRequestStatus(
         text,
         type,
         ...(request ? { request } : {}),
+        ...(approved ? { approved: true } : {}),
       })
     );
   } catch {
@@ -217,7 +220,14 @@ function showSubmittedRequestStatus(domain: string): void {
   saveRecentRequestStatus(domain, message, 'success');
 }
 
-function restoreRecentRequestStatus(domain: string): void {
+function showApprovedRequestStatus(domain: string): void {
+  const message = t('blockedRequestApprovedOpenSite');
+  setRequestStatus(message, 'success');
+  saveRecentRequestStatus(domain, message, 'success', null, true);
+}
+
+/** Returns whether the restored page says the request was approved. */
+function restoreRecentRequestStatus(domain: string): boolean {
   const status = readStoredRequestStatus(domain);
   if (
     typeof status?.storedAt !== 'number' ||
@@ -228,10 +238,11 @@ function restoreRecentRequestStatus(domain: string): void {
     if (!readPendingRequest(domain)) {
       clearRecentRequestStatus(domain);
     }
-    return;
+    return false;
   }
 
   setRequestStatus(status.text, status.type as RequestStatusType);
+  return status.approved === true;
 }
 
 function delay(ms: number): Promise<void> {
@@ -749,7 +760,7 @@ async function followPendingRequest(input: {
     return;
   }
 
-  showSubmittedRequestStatus(blockedDomain);
+  showApprovedRequestStatus(blockedDomain);
   reasonInput.value = '';
   input.onOpening(openApprovedDestination(originalUrl, approvedDomain));
 }
@@ -801,6 +812,16 @@ export function main(): void {
 
   // Set once the approved site is loading; this page stays on screen until it answers.
   let openingDestination: string | null = null;
+  let requestApproved = false;
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('pageshow', (event: Event) => {
+      if ((event as { persisted?: boolean }).persisted !== true || !requestApproved) {
+        return;
+      }
+      openingDestination = null;
+      showApprovedRequestStatus(context.blockedDomain);
+    });
+  }
   getElement('go-back')?.addEventListener('click', () => {
     if (openingDestination !== null) {
       window.location.replace(openingDestination);
@@ -865,12 +886,13 @@ export function main(): void {
       reasonInput,
       onOpening: (destination) => {
         openingDestination = destination;
+        requestApproved = true;
       },
     });
 
-  restoreRecentRequestStatus(context.blockedDomain);
+  requestApproved = restoreRecentRequestStatus(context.blockedDomain);
   const pendingRequest = readPendingRequest(context.blockedDomain);
-  if (context.error === NATIVE_POLICY_BLOCKED_ERROR && !pendingRequest) {
+  if (context.error === NATIVE_POLICY_BLOCKED_ERROR && !pendingRequest && !requestApproved) {
     void restoreRecentRequestStatusFromBackground(context.blockedDomain);
   }
 
@@ -884,6 +906,8 @@ export function main(): void {
       return;
     }
 
+    requestApproved = false;
+    openingDestination = null;
     const consentPromise = startBrowsingActivityConsentRequest(getDataCollectionPermissionsApi());
     clearRecentRequestStatus(context.blockedDomain);
     setRequestStatus(t('blockedCheckingFirefoxPermission'), 'pending');

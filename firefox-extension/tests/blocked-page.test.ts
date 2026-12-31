@@ -355,7 +355,7 @@ void describe('blocked page entrypoint', () => {
           token: 'machine-token',
         },
       ]);
-      assert.match(elements.get('request-status')?.textContent ?? '', /Request sent/);
+      assert.match(elements.get('request-status')?.textContent ?? '', /Request approved/);
       assert.deepEqual(navigations, ['https://blocked.example/lesson?x=1']);
     } finally {
       Object.defineProperty(globalThis, 'fetch', {
@@ -1661,6 +1661,8 @@ function installSubmitFixture(options: {
   verify?: () => Promise<unknown>;
   /** The computer's policy version; `null` when it cannot be read. */
   policyVersion?: () => string | null;
+  /** What the background remembers as the latest request for the domain. */
+  backgroundRequestStatus?: unknown;
 }): {
   elements: Map<string, MockElement>;
   fetchBodies: unknown[];
@@ -1668,6 +1670,7 @@ function installSubmitFixture(options: {
   message: MockElement;
   navigations: string[];
   runtimeMessages: unknown[];
+  dispatchWindowEvent: (type: string, event?: Record<string, unknown>) => void;
 } {
   const blockedDomain = options.blockedDomain ?? 'blocked.example';
   const error = options.error ?? 'WINDOWS_CANARY';
@@ -1701,6 +1704,7 @@ function installSubmitFixture(options: {
   const verifyResponses = [...(options.verifyResponses ?? [])];
   const statusResponses = [...(options.statusResponses ?? [])];
   const session = options.session;
+  const windowEventListeners = new Map<string, ((event: unknown) => void)[]>();
 
   Object.defineProperties(globalThis, {
     browser: {
@@ -1774,6 +1778,12 @@ function installSubmitFixture(options: {
               return Promise.resolve(
                 localContentResponses.shift() ?? { success: true, allowed: false }
               );
+            }
+            if (action === 'getRecentBlockedDomainRequestStatus') {
+              return Promise.resolve({
+                success: true,
+                request: options.backgroundRequestStatus ?? null,
+              });
             }
             return Promise.resolve({ success: true });
           },
@@ -1849,6 +1859,18 @@ function installSubmitFixture(options: {
     window: {
       configurable: true,
       value: {
+        addEventListener: (type: string, listener: (event: unknown) => void): void => {
+          const listeners = windowEventListeners.get(type) ?? [];
+          listeners.push(listener);
+          windowEventListeners.set(type, listeners);
+        },
+        removeEventListener: (type: string, listener: (event: unknown) => void): void => {
+          const listeners = windowEventListeners.get(type) ?? [];
+          windowEventListeners.set(
+            type,
+            listeners.filter((candidate) => candidate !== listener)
+          );
+        },
         history: { length: 1, back: (): void => undefined },
         location: {
           replace: (url: string): void => {
@@ -1872,7 +1894,21 @@ function installSubmitFixture(options: {
     },
   });
 
-  return { elements, fetchBodies, fetchUrls, message, navigations, runtimeMessages };
+  const dispatchWindowEvent = (type: string, event: Record<string, unknown> = {}): void => {
+    for (const listener of windowEventListeners.get(type) ?? []) {
+      listener({ type, ...event });
+    }
+  };
+
+  return {
+    elements,
+    fetchBodies,
+    fetchUrls,
+    message,
+    navigations,
+    runtimeMessages,
+    dispatchWindowEvent,
+  };
 }
 
 /** Gives the page a back entry and records the use of `history.back()`. */
@@ -1922,6 +1958,226 @@ void describe('blocked page destination after approval', () => {
     assert.deepEqual(navigations, []);
     clock.freeze();
     clock.holdAt(Number.POSITIVE_INFINITY);
+  });
+
+  void test('shows and saves the approved status instead of the pending one', async () => {
+    const session = new Map<string, string>();
+    const { elements, navigations } = installSubmitFixture({ session });
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await flushUntil(() => navigations.length > 0);
+
+    assert.equal(
+      elements.get('request-status')?.textContent,
+      'Request approved. You can open the site now.'
+    );
+    assert.ok(elements.get('request-status')?.classes.has('success'));
+    const saved = JSON.parse(
+      session.get('openpath:blocked-request-status:blocked.example') ?? '{}'
+    ) as { text?: unknown; type?: unknown; request?: unknown; approved?: unknown };
+    assert.equal(saved.text, 'Request approved. You can open the site now.');
+    assert.equal(saved.type, 'success');
+    assert.equal(saved.request, undefined);
+    assert.equal(saved.approved, true);
+  });
+
+  void test('a reload shows the approved status without waiting or opening again', async () => {
+    const session = new Map<string, string>();
+    const first = installSubmitFixture({ session });
+    main();
+    first.elements.get('submit-unblock-request')?.click();
+    await flushUntil(() => first.navigations.length > 0);
+
+    clearBlockedPageGlobals();
+    const reloaded = installSubmitFixture({ session });
+    const back = recordHistoryBack();
+    main();
+    await flushTurns(10);
+
+    assert.equal(
+      reloaded.elements.get('request-status')?.textContent,
+      'Request approved. You can open the site now.'
+    );
+    assert.deepEqual(reloaded.fetchUrls, []);
+    assert.deepEqual(reloaded.navigations, []);
+
+    reloaded.elements.get('go-back')?.click();
+    assert.equal(back.count, 1);
+    assert.deepEqual(reloaded.navigations, []);
+  });
+
+  void test('a page restored from memory shows the approved status and goes back to the previous page', async () => {
+    const { elements, navigations, dispatchWindowEvent } = installSubmitFixture({
+      originalUrl: 'https://blocked.example/lesson',
+    });
+    const back = recordHistoryBack();
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await flushUntil(() => navigations.length > 0);
+    assert.deepEqual(navigations, ['https://blocked.example/lesson']);
+
+    dispatchWindowEvent('pageshow', { persisted: true });
+    await flushTurns(5);
+
+    assert.equal(
+      elements.get('request-status')?.textContent,
+      'Request approved. You can open the site now.'
+    );
+    elements.get('go-back')?.click();
+    assert.equal(back.count, 1);
+    assert.deepEqual(navigations, ['https://blocked.example/lesson']);
+  });
+
+  void test('submits and opens again after another block', async () => {
+    const { elements, navigations, runtimeMessages } = installSubmitFixture({
+      originalUrl: 'https://blocked.example/lesson',
+    });
+
+    main();
+    elements.get('submit-unblock-request')?.click();
+    await flushUntil(() => navigations.length === 1);
+    await flushUntil(() => elements.get('submit-unblock-request')?.disabled === false);
+
+    assert.equal(
+      elements.get('request-status')?.textContent,
+      'Request approved. You can open the site now.'
+    );
+    const reasonInput = elements.get('request-reason');
+    assert.ok(reasonInput);
+    reasonInput.value = 'needed for class again';
+    elements.get('submit-unblock-request')?.click();
+    await flushUntil(() => navigations.length === 2);
+
+    assert.equal(countActions(runtimeMessages, 'submitBlockedDomainRequest'), 2);
+    assert.equal(
+      elements.get('request-status')?.textContent,
+      'Request approved. You can open the site now.'
+    );
+  });
+
+  void test('keeps a second pending request when pageshow restores the page', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const session = new Map<string, string>();
+      const { elements, navigations, dispatchWindowEvent } = installSubmitFixture({
+        clock,
+        session,
+        statusResponses: [approvedStatus, pendingStatus],
+      });
+      clock.holdAt(clock.elapsed());
+      main();
+      elements.get('submit-unblock-request')?.click();
+      await flushUntil(() => navigations.length === 1);
+      await flushUntil(() => elements.get('submit-unblock-request')?.disabled === false);
+
+      const reasonInput = elements.get('request-reason');
+      assert.ok(reasonInput);
+      reasonInput.value = 'needed for class again';
+      elements.get('submit-unblock-request')?.click();
+      await flushUntil(() =>
+        (elements.get('request-status')?.textContent ?? '').includes('Waiting for approval')
+      );
+      await flushUntil(() => {
+        const raw = session.get('openpath:blocked-request-status:blocked.example');
+        if (!raw) return false;
+        try {
+          return (JSON.parse(raw) as { request?: { id?: string } }).request?.id === 'request-1';
+        } catch {
+          return false;
+        }
+      });
+
+      dispatchWindowEvent('pageshow', { persisted: true });
+      await flushTurns(5);
+
+      assert.equal(
+        elements.get('request-status')?.textContent,
+        'Request sent. Waiting for approval...'
+      );
+      const saved = JSON.parse(
+        session.get('openpath:blocked-request-status:blocked.example') ?? '{}'
+      ) as { text?: unknown; type?: unknown; request?: { id?: string }; approved?: unknown };
+      assert.equal(saved.text, 'Request sent. Waiting for approval...');
+      assert.equal(saved.type, 'pending');
+      assert.equal(saved.request?.id, 'request-1');
+      assert.notEqual(saved.approved, true);
+      clock.freeze();
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('goes back through history while a second request is pending', async () => {
+    clearBlockedPageGlobals();
+    const clock = installFakeClock();
+
+    try {
+      const session = new Map<string, string>();
+      const { elements, navigations } = installSubmitFixture({
+        clock,
+        session,
+        statusResponses: [approvedStatus, pendingStatus],
+      });
+      clock.holdAt(clock.elapsed());
+      main();
+      elements.get('submit-unblock-request')?.click();
+      await flushUntil(() => navigations.length === 1);
+      await flushUntil(() => elements.get('submit-unblock-request')?.disabled === false);
+
+      const reasonInput = elements.get('request-reason');
+      assert.ok(reasonInput);
+      reasonInput.value = 'needed for class again';
+      elements.get('submit-unblock-request')?.click();
+      await flushUntil(() =>
+        (elements.get('request-status')?.textContent ?? '').includes('Waiting for approval')
+      );
+
+      const back = recordHistoryBack();
+      elements.get('go-back')?.click();
+
+      assert.equal(back.count, 1);
+      assert.deepEqual(navigations, ['https://blocked.example/lesson']);
+      clock.freeze();
+    } finally {
+      clock.restore();
+    }
+  });
+
+  void test('does not let the background restore overwrite an approved status', async () => {
+    clearBlockedPageGlobals();
+    const session = new Map<string, string>();
+    const first = installSubmitFixture({ session });
+    main();
+    first.elements.get('submit-unblock-request')?.click();
+    await flushUntil(() => first.navigations.length > 0);
+
+    clearBlockedPageGlobals();
+    const reloaded = installSubmitFixture({
+      session,
+      error: 'OPENPATH_NATIVE_POLICY_BLOCKED',
+      backgroundRequestStatus: {
+        success: true,
+        id: 'old-request',
+        status: 'pending',
+        domain: 'blocked.example',
+      },
+    });
+    main();
+    await flushTurns(10);
+
+    assert.equal(
+      reloaded.elements.get('request-status')?.textContent,
+      'Request approved. You can open the site now.'
+    );
+    const saved = JSON.parse(
+      session.get('openpath:blocked-request-status:blocked.example') ?? '{}'
+    ) as { text?: unknown; approved?: unknown };
+    assert.equal(saved.text, 'Request approved. You can open the site now.');
+    assert.equal(saved.approved, true);
   });
 
   void test('opens the approved address from go back while the site is opening', async () => {

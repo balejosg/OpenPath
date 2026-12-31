@@ -115,6 +115,9 @@
   "blockedRequestSubmittedSuccess": {
     "message": "Request sent. It remains pending until reviewed."
   },
+  "blockedRequestApprovedOpenSite": {
+    "message": "Request approved. You can open the site now."
+  },
   "blockedRequestApprovedUpdating": {
     "message": "Request approved. Updating local permissions..."
   },

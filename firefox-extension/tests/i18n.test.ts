@@ -102,6 +102,27 @@ await describe('Firefox i18n helpers', async () => {
     }
   });
 
+  await test('says the approved request can open the site in both languages', async () => {
+    const read = async (locale: string): Promise<Record<string, { message: string }>> =>
+      JSON.parse(
+        await readFile(new URL(`../_locales/${locale}/messages.json`, import.meta.url), 'utf8')
+      ) as Record<string, { message: string }>;
+    const [english, spanish] = await Promise.all([read('en'), read('es')]);
+
+    assert.equal(
+      english.blockedRequestApprovedOpenSite?.message,
+      'Request approved. You can open the site now.'
+    );
+    assert.equal(
+      spanish.blockedRequestApprovedOpenSite?.message,
+      'Solicitud aprobada. Ya puedes abrir el sitio.'
+    );
+    assert.equal(
+      t('blockedRequestApprovedOpenSite'),
+      'Request approved. You can open the site now.'
+    );
+  });
+
   await test('returns runtime messages when available', () => {
     withBrowserI18n(
       (key) => (key === 'popupCopyButton' ? 'Copiar' : ''),
