@@ -825,8 +825,13 @@ test('required Windows CI runs Pester in an untracked child host without success
       `${relativePath} should continue to re-import its browser modules in BeforeAll`
     );
     assert.ok(
-      browserTest.includes('Join-Path $PSScriptRoot ".." "lib"'),
+      browserTest.includes('Join-Path $PSScriptRoot "..\\lib"'),
       `${relativePath} should resolve browser module paths from PSScriptRoot inside the executable Pester scope`
+    );
+    assert.equal(
+      browserTest.includes('Join-Path $PSScriptRoot ".." "lib"'),
+      false,
+      `${relativePath} should not use Join-Path with three parts, which fails in Windows PowerShell 5.1`
     );
   }
 });
