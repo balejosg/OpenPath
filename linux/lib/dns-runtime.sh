@@ -123,6 +123,33 @@ dns_probe_result_is_blocked() {
     return 0
 }
 
+# Print only the ss listeners that conflict with OpenPath binding 127.0.0.1:53.
+# OpenPath uses bind-interfaces on 127.0.0.1, so a DNS server on another local
+# address (for example a VM gateway or a host resolver on 127.0.0.100) does not
+# take its place. Wildcard binds, loopback, and systemd-resolved stubs do.
+port_53_conflicting_lines() {
+    ss -tulpn 2>/dev/null | awk '
+        NR == 1 || NF < 5 { next }
+        {
+            local_endpoint = $5
+            if (local_endpoint !~ /:[0-9]+$/) next
+            port = local_endpoint
+            sub(/^.*:/, "", port)
+            if (port != "53") next
+            address = local_endpoint
+            sub(/:[^:]*$/, "", address)
+            gsub(/^\[/, "", address)
+            gsub(/\]$/, "", address)
+            sub(/%.*$/, "", address)
+            if (address == "0.0.0.0" || address == "*" || address == "::" ||
+                address == "127.0.0.1" || address == "::ffff:127.0.0.1" ||
+                address == "127.0.0.53" || address == "127.0.0.54") {
+                print
+            }
+        }
+    '
+}
+
 # Free port 53 (stop services that can bind the local DNS socket)
 free_port_53() {
     log "Freeing port 53..."
@@ -141,7 +168,14 @@ free_port_53() {
     # Wait for port to be released
     local retries=30
     while [ $retries -gt 0 ]; do
-        if ! ss -tulpn 2>/dev/null | grep -q ":53 "; then
+        local conflicting
+        conflicting=$(port_53_conflicting_lines || true)
+        if [ -z "$conflicting" ]; then
+            local neighbor
+            while IFS= read -r neighbor; do
+                [ -n "$neighbor" ] || continue
+                log "  port 53 non-conflicting holder: $neighbor"
+            done < <(ss -tulpn 2>/dev/null | awk 'NR > 1 && NF >= 5 && $5 ~ /:53$/ { print }')
             log "✓ Port 53 freed"
             return 0
         fi
@@ -156,7 +190,7 @@ free_port_53() {
     local holder unit
     while IFS= read -r holder; do
         log "  port 53 holder: $holder"
-    done < <(ss -tulpn 2>/dev/null | grep ":53 " || true)
+    done < <(port_53_conflicting_lines || true)
     for unit in systemd-resolved.socket systemd-resolved dnsmasq; do
         log "  $unit=$(systemctl is-active "$unit" 2>/dev/null || true)"
     done

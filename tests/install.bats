@@ -302,6 +302,210 @@ EOF
     [ "$status" -eq 0 ]
 }
 
+@test "free_port_53 ignores DNS listeners on other addresses and logs them" {
+    local helper_script="$TEST_TMP_DIR/run-free-port-53-neighbor.sh"
+    local state_dir="$TEST_TMP_DIR/free-port-53-neighbor-state"
+
+    mkdir -p "$state_dir"
+
+    cat > "$helper_script" <<'EOF'
+#!/bin/bash
+set -uo pipefail
+
+project_dir="$1"
+state_dir="$2"
+log_file="$state_dir/calls.log"
+: > "$log_file"
+
+log() {
+    printf 'log %s\n' "$*" >> "$log_file"
+}
+
+systemctl() {
+    return 0
+}
+
+ss() {
+    echo 'Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process'
+    echo 'udp   UNCONN 0      0      127.0.0.100:53   0.0.0.0:*         users:(("dns-resolver",pid=2027,fd=4))'
+    echo 'tcp   LISTEN 0      4096   192.168.122.1:53 0.0.0.0:*         users:(("vm-dns",pid=2028,fd=5))'
+}
+
+sleep() {
+    printf 'sleep %s\n' "$*" >> "$log_file"
+}
+
+source "$project_dir/linux/lib/dns-runtime.sh"
+free_port_53
+echo "rc=$?"
+cat "$log_file"
+EOF
+    chmod +x "$helper_script"
+
+    run "$helper_script" "$PROJECT_DIR" "$state_dir"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"rc=0"* ]]
+    [[ "$output" != *"sleep "* ]]
+    [[ "$output" == *"127.0.0.100:53"* ]]
+    [[ "$output" == *"dns-resolver"* ]]
+    [[ "$output" == *"192.168.122.1:53"* ]]
+    [[ "$output" == *"vm-dns"* ]]
+}
+
+@test "free_port_53 still waits when a conflicting address holds port 53" {
+    local helper_script="$TEST_TMP_DIR/run-free-port-53-conflict.sh"
+    local state_dir="$TEST_TMP_DIR/free-port-53-conflict-state"
+
+    cat > "$helper_script" <<'EOF'
+#!/bin/bash
+set -uo pipefail
+
+project_dir="$1"
+state_dir="$2"
+endpoint="$3"
+log_file="$state_dir/calls.log"
+: > "$log_file"
+
+log() {
+    printf 'log %s\n' "$*" >> "$log_file"
+}
+
+systemctl() {
+    return 0
+}
+
+ss() {
+    echo 'Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process'
+    echo "udp   UNCONN 0      0      $endpoint   0.0.0.0:*         users:((\"blocker\",pid=4242,fd=4))"
+}
+
+sleep() {
+    printf 'sleep %s\n' "$*" >> "$log_file"
+}
+
+source "$project_dir/linux/lib/dns-runtime.sh"
+free_port_53
+echo "rc=$?"
+cat "$log_file"
+EOF
+    chmod +x "$helper_script"
+
+    local endpoint
+    for endpoint in '0.0.0.0:53' '*:53' '[::]:53' '0.0.0.0%virbr0:53' '127.0.0.1:53' '127.0.0.53%lo:53' '::ffff:127.0.0.1:53'; do
+        rm -rf "$state_dir"
+        mkdir -p "$state_dir"
+
+        run "$helper_script" "$PROJECT_DIR" "$state_dir" "$endpoint"
+
+        [ "$status" -eq 0 ] || return 1
+        [[ "$output" == *"rc=1"* ]] || {
+            echo "expected free_port_53 to fail for $endpoint: $output"
+            return 1
+        }
+        [[ "$output" == *"$endpoint"* ]]
+        [[ "$output" == *"Port 53 still occupied after 30 seconds"* ]]
+        [ "$(grep -c '^sleep ' <<< "$output")" -eq 30 ]
+    done
+}
+
+@test "free_port_53 names the conflicting holder when a non-conflicting neighbor coexists" {
+    local helper_script="$TEST_TMP_DIR/run-free-port-53-mixed.sh"
+    local state_dir="$TEST_TMP_DIR/free-port-53-mixed-state"
+
+    mkdir -p "$state_dir"
+
+    cat > "$helper_script" <<'EOF'
+#!/bin/bash
+set -uo pipefail
+
+project_dir="$1"
+state_dir="$2"
+log_file="$state_dir/calls.log"
+: > "$log_file"
+
+log() {
+    printf 'log %s\n' "$*" >> "$log_file"
+}
+
+systemctl() {
+    return 0
+}
+
+ss() {
+    echo 'Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process'
+    echo 'udp   UNCONN 0      0      127.0.0.100:53   0.0.0.0:*         users:(("dns-resolver",pid=2027,fd=4))'
+    echo 'udp   UNCONN 0      0      127.0.0.1:53     0.0.0.0:*         users:(("blocker",pid=4242,fd=5))'
+}
+
+sleep() {
+    :
+}
+
+source "$project_dir/linux/lib/dns-runtime.sh"
+free_port_53
+echo "rc=$?"
+cat "$log_file"
+EOF
+    chmod +x "$helper_script"
+
+    run "$helper_script" "$PROJECT_DIR" "$state_dir"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"rc=1"* ]]
+    [[ "$output" == *"127.0.0.1:53"* ]]
+    [[ "$output" == *"blocker"* ]]
+}
+
+@test "free_port_53 ignores listeners on other ports" {
+    local helper_script="$TEST_TMP_DIR/run-free-port-53-other-ports.sh"
+    local state_dir="$TEST_TMP_DIR/free-port-53-other-ports-state"
+
+    mkdir -p "$state_dir"
+
+    cat > "$helper_script" <<'EOF'
+#!/bin/bash
+set -uo pipefail
+
+project_dir="$1"
+state_dir="$2"
+log_file="$state_dir/calls.log"
+: > "$log_file"
+
+log() {
+    printf 'log %s\n' "$*" >> "$log_file"
+}
+
+systemctl() {
+    return 0
+}
+
+ss() {
+    echo 'Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process'
+    echo 'udp   UNCONN 0      0      127.0.0.1:5353   0.0.0.0:*         users:(("other-a",pid=5151,fd=4))'
+    echo 'tcp   LISTEN 0      4096   0.0.0.0:1053     0.0.0.0:*         users:(("other-b",pid=5152,fd=5))'
+}
+
+sleep() {
+    printf 'sleep %s\n' "$*" >> "$log_file"
+}
+
+source "$project_dir/linux/lib/dns-runtime.sh"
+free_port_53
+echo "rc=$?"
+cat "$log_file"
+EOF
+    chmod +x "$helper_script"
+
+    run "$helper_script" "$PROJECT_DIR" "$state_dir"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"rc=0"* ]]
+    [[ "$output" != *"sleep "* ]]
+    [[ "$output" != *"5353"* ]]
+    [[ "$output" != *"1053"* ]]
+}
+
 @test "apt bootstrap script keeps browser setup gated behind request setup validation" {
     run grep -n "OPENPATH_BROWSER_SETUP_SCRIPT" "$PROJECT_DIR/linux/scripts/build/apt-bootstrap.sh"
     [ "$status" -eq 0 ]

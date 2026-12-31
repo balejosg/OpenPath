@@ -46,6 +46,47 @@ resolve_contract_scenarios_mode() {
 INSTALLER_CONTRACT_MODE="$(resolve_installer_contract_mode)"
 CONTRACT_SCENARIOS_MODE="$(resolve_contract_scenarios_mode)"
 
+start_non_conflicting_port_53_neighbor() {
+    cat > /tmp/dns-neighbor-53.py <<'PYNEIGHBOR'
+import socket
+import time
+
+udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+udp.bind(("127.0.0.100", 53))
+
+tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+tcp.bind(("127.0.0.100", 53))
+tcp.listen(16)
+
+while True:
+    time.sleep(60)
+PYNEIGHBOR
+
+    nohup python3 /tmp/dns-neighbor-53.py >/tmp/dns-neighbor-53.log 2>&1 </dev/null &
+    NEIGHBOR_PID=$!
+    echo "$NEIGHBOR_PID" > /tmp/dns-neighbor-53.pid
+
+    local ready=0
+    for _ in $(seq 1 20); do
+        if ss -ulnp 2>/dev/null | grep -qE '127\.0\.0\.100:53([[:space:]]|$)' &&
+            ss -tlnp 2>/dev/null | grep -qE '127\.0\.0\.100:53([[:space:]]|$)'; then
+            ready=1
+            break
+        fi
+        sleep 0.25
+    done
+
+    if [ "$ready" -ne 1 ]; then
+        echo -e "${RED}✗${NC} Neighbor DNS server did not start on 127.0.0.100:53"
+        cat /tmp/dns-neighbor-53.log || true
+        exit 1
+    fi
+
+    echo -e "${GREEN}✓${NC} Neighbor DNS server listening on 127.0.0.100:53 (UDP/TCP), pid=$NEIGHBOR_PID"
+}
+
 echo ""
 echo -e "${BLUE}═══════════════════════════════════════════════════${NC}"
 echo -e "${BLUE}  Docker E2E Test Runner${NC}"
@@ -63,6 +104,11 @@ if ss -ulnp 2>/dev/null | grep -q ":53 "; then
     exit 1
 else
     echo -e "${GREEN}✓${NC} Port 53 is free"
+fi
+
+if [ "$INSTALLER_CONTRACT_MODE" != "1" ] && [ "$CONTRACT_SCENARIOS_MODE" != "1" ]; then
+    echo -e "${BLUE}[1/6]${NC} Starting a non-conflicting DNS server on 127.0.0.100:53..."
+    start_non_conflicting_port_53_neighbor
 fi
 
 # Step 2: Run pre-installation validation
@@ -108,13 +154,32 @@ else
     sleep 2
 fi
 
-if ss -ulnp 2>/dev/null | grep -q ":53 "; then
-    echo -e "${GREEN}✓${NC} Port 53 is listening"
+if ss -ulnp 2>/dev/null | grep -qE '127\.0\.0\.1:53([[:space:]]|$)'; then
+    echo -e "${GREEN}✓${NC} dnsmasq is listening on 127.0.0.1:53"
 else
-    echo -e "${RED}✗${NC} Port 53 is not listening"
+    echo -e "${RED}✗${NC} dnsmasq is not listening on 127.0.0.1:53"
     # Try to start dnsmasq manually
     dnsmasq -C /etc/dnsmasq.d/openpath.conf --no-daemon &
     sleep 2
+    if ! ss -ulnp 2>/dev/null | grep -qE '127\.0\.0\.1:53([[:space:]]|$)'; then
+        echo -e "${RED}✗${NC} dnsmasq is still not listening on 127.0.0.1:53"
+        exit 1
+    fi
+    echo -e "${GREEN}✓${NC} dnsmasq is listening on 127.0.0.1:53"
+fi
+
+if [ -n "${NEIGHBOR_PID:-}" ]; then
+    if ! kill -0 "$NEIGHBOR_PID" 2>/dev/null; then
+        echo -e "${RED}✗${NC} Neighbor DNS server is no longer running"
+        cat /tmp/dns-neighbor-53.log || true
+        exit 1
+    fi
+    if ! ss -ulnp 2>/dev/null | grep -qE '127\.0\.0\.100:53([[:space:]]|$)' ||
+        ! ss -tlnp 2>/dev/null | grep -qE '127\.0\.0\.100:53([[:space:]]|$)'; then
+        echo -e "${RED}✗${NC} Neighbor DNS server is not listening on 127.0.0.100:53"
+        exit 1
+    fi
+    echo -e "${GREEN}✓${NC} Neighbor DNS server is still alive on 127.0.0.100:53"
 fi
 
 # Step 5: Run smoke tests
