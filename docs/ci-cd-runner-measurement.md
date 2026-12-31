@@ -601,3 +601,25 @@ overlay lacks).
 - Consider browser-stack simplification separately from runner provisioning;
   replacing Selenium with Playwright is a larger product-test change, not a
   runner setup task.
+
+## Pester lane selected by its own label (2026-12-31)
+
+Measured from the Actions API for 2026-12-23 to 2026-12-30:
+
+- The self-hosted Windows runners did 29.9 h of work, 19.3 h of it Pester.
+- Windows jobs of `E2E Tests` waited 564 min behind Pester shards and 324 min
+  behind other E2E jobs.
+- 14 fully green Pester runs took 23-62 min of wall clock for 41-57 min of
+  shard work.
+
+Change: `windows-runner-pester.yml` selects its runners with the
+`openpath-pester` label instead of `proxmox`, so an optional part-time runner
+can join. That runner has neither `proxmox` nor `full-windows`, so it cannot
+take E2E jobs. `max-parallel` stays at 2; with the part-time runner off, the
+other runners take the shards as before.
+
+Known limit: GitHub gives no priority between idle runners. If the part-time
+runner disappears mid-shard, that shard fails and must be rerun before
+publishing a canary for that SHA.
+
+Follow-up: compare after about ten Windows pushes.

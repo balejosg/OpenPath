@@ -738,6 +738,16 @@ test('Windows profileless PowerShell evidence is mandatory and source-bound', ()
   assert.match(script, /installerSha256/);
 });
 
+test('E2E jobs never select the Pester-only runner label', () => {
+  const e2eWorkflow = readWorkflow('.github/workflows/e2e-tests.yml');
+  for (const [jobId, job] of getJobEntries(e2eWorkflow)) {
+    assert.ok(
+      !getRunsOn(job).includes('openpath-pester'),
+      `e2e-tests.yml:${jobId} must not use openpath-pester, which a part-time runner also has`
+    );
+  }
+});
+
 test('every Windows job that can land on win11-pro-full keeps the dependency caches', () => {
   for (const [file, jobId] of [
     ['e2e-tests.yml', 'windows-e2e'],

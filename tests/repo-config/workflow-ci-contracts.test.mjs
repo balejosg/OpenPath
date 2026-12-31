@@ -180,8 +180,12 @@ test('required Windows CI runs Pester in an untracked child host without success
 
   assert.deepEqual(
     getRunsOn(windowsJob),
-    ['self-hosted', 'Windows', 'X64', 'proxmox', 'openpath'],
-    'windows-runner-pester.yml should run the Pester lane on the pinned OpenPath self-hosted Windows runner'
+    ['self-hosted', 'Windows', 'X64', 'openpath', 'openpath-pester'],
+    'windows-runner-pester.yml should run the Pester lane on the OpenPath self-hosted Windows runners labelled for it'
+  );
+  assert.ok(
+    !getRunsOn(windowsJob).includes('proxmox'),
+    'the Pester lane must not require proxmox, so a part-time runner elsewhere can take shards'
   );
   for (const [, job] of getJobEntries(ciWorkflow)) {
     assert.ok(
@@ -1054,7 +1058,7 @@ test('the self-hosted Windows Pester lane runs on every main push without holdin
   assert.equal(
     pesterJob.strategy?.['max-parallel'],
     2,
-    'at most one shard per pool runner may queue so the E2E jobs can take a runner between shards'
+    'at most two shards may queue so the E2E jobs can take a runner between shards'
   );
   assert.equal(
     pesterJob.name,
