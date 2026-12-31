@@ -1,5 +1,8 @@
 #!/bin/bash
 
+# shellcheck source=port-53.sh
+source "$(dirname "${BASH_SOURCE[0]}")/port-53.sh"
+
 get_first_whitelisted_domain() {
     local whitelist_file="${1:-${WHITELIST_FILE:-}}"
     [ -n "$whitelist_file" ] && [ -f "$whitelist_file" ] || return 1
@@ -121,33 +124,6 @@ dns_probe_result_is_blocked() {
         return 1
     fi
     return 0
-}
-
-# Print only the ss listeners that conflict with OpenPath binding 127.0.0.1:53.
-# OpenPath uses bind-interfaces on 127.0.0.1, so a DNS server on another local
-# address (for example a VM gateway or a host resolver on 127.0.0.100) does not
-# take its place. Wildcard binds, loopback, and systemd-resolved stubs do.
-port_53_conflicting_lines() {
-    ss -tulpn 2>/dev/null | awk '
-        NR == 1 || NF < 5 { next }
-        {
-            local_endpoint = $5
-            if (local_endpoint !~ /:[0-9]+$/) next
-            port = local_endpoint
-            sub(/^.*:/, "", port)
-            if (port != "53") next
-            address = local_endpoint
-            sub(/:[^:]*$/, "", address)
-            gsub(/^\[/, "", address)
-            gsub(/\]$/, "", address)
-            sub(/%.*$/, "", address)
-            if (address == "0.0.0.0" || address == "*" || address == "::" ||
-                address == "127.0.0.1" || address == "::ffff:127.0.0.1" ||
-                address == "127.0.0.53" || address == "127.0.0.54") {
-                print
-            }
-        }
-    '
 }
 
 # Free port 53 (stop services that can bind the local DNS socket)

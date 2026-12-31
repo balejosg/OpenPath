@@ -23,8 +23,11 @@ entrypoint libraries in order:
 helpers are not already available, then loads:
 
 1. `dns-validation.sh`
-2. `dns-runtime.sh`
+2. `dns-runtime.sh` (which sources `port-53.sh`)
 3. `dns-dnsmasq.sh`
+
+`port-53.sh` owns port 53 conflict detection and the selective release helper
+used by updates, `prerm` and `uninstall.sh`.
 
 This means dnsmasq rendering can rely on validation and runtime DNS helpers
 being available. Shared upstream DNS validation belongs in `dns-runtime.sh` or

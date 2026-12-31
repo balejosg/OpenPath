@@ -29,12 +29,15 @@ case "$1" in
         systemctl disable captive-portal-detector.service 2>/dev/null || true
         systemctl disable openpath-firewall-restore.service 2>/dev/null || true
         
-        # Wait for dnsmasq to stop and kill residual processes
-        sleep 2
-        if pgrep -x dnsmasq >/dev/null 2>&1; then
-            pkill -9 dnsmasq 2>/dev/null || true
-            sleep 1
+        # Release port 53 only if a conflicting process is left behind after
+        # stopping the service. DNS servers on other addresses are not touched.
+        # BEGIN openpath_port_53_release
+        if [ -f /usr/local/lib/openpath/lib/port-53.sh ]; then
+            # shellcheck source=/dev/null
+            source /usr/local/lib/openpath/lib/port-53.sh
+            release_openpath_port_53
         fi
+        # END openpath_port_53_release
         
         echo "✓ Services stopped"
         ;;

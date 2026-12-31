@@ -153,28 +153,16 @@ systemctl stop openpath-runtime-dependency-apply.service 2>/dev/null || true
 systemctl stop dnsmasq 2>/dev/null || true
 systemctl disable dnsmasq 2>/dev/null || true
 
-# Wait for dnsmasq to stop (max 5 seconds)
-echo "  Waiting for dnsmasq to stop..."
-for _ in $(seq 1 5); do
-    if ! pgrep -x dnsmasq >/dev/null 2>&1; then
-        break
-    fi
-    sleep 1
-done
-
-if pgrep -x dnsmasq >/dev/null 2>&1; then
-    echo "  Killing residual dnsmasq processes (SIGKILL)..."
-    pkill -9 dnsmasq 2>/dev/null || true
+# Release port 53 only if a conflicting process is left behind after stopping
+# the service. DNS servers on other addresses are not touched.
+# BEGIN openpath_port_53_release
+OPENPATH_PORT_53_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/port-53.sh"
+if [ -f "$OPENPATH_PORT_53_LIB" ]; then
+    # shellcheck source=lib/port-53.sh
+    source "$OPENPATH_PORT_53_LIB"
+    release_openpath_port_53
 fi
-
-# Verify port 53 is free
-if ss -tulpn 2>/dev/null | grep -q ":53 "; then
-    echo "  ⚠ Port 53 still in use, trying to release it..."
-    fuser -k 53/udp 2>/dev/null || true
-    fuser -k 53/tcp 2>/dev/null || true
-    # Brief wait for the kernel to release the socket.
-    sleep 0.5
-fi
+# END openpath_port_53_release
 
 echo "[2/7] Disabling services..."
 systemctl disable openpath-dnsmasq.timer 2>/dev/null || true

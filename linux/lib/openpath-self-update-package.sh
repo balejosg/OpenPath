@@ -224,16 +224,7 @@ stop_active_services_for_update() {
     systemctl stop dnsmasq-watchdog.timer 2>/dev/null || true
     systemctl stop dnsmasq 2>/dev/null || true
 
-    if command -v pkill >/dev/null 2>&1; then
-        pkill -x dnsmasq 2>/dev/null || true
-    fi
-
-    if command -v fuser >/dev/null 2>&1; then
-        fuser -k 53/udp 2>/dev/null || true
-        fuser -k 53/tcp 2>/dev/null || true
-    fi
-
-    sleep 1
+    release_openpath_port_53
 }
 
 # Restore configuration files, trigger a whitelist refresh, restart services, and

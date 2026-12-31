@@ -307,6 +307,7 @@ CRITICAL_FILES=(
     "$INSTALL_DIR/lib/apt.sh"
     "$INSTALL_DIR/lib/dns.sh"
     "$INSTALL_DIR/lib/dns-validation.sh"
+    "$INSTALL_DIR/lib/port-53.sh"
     "$INSTALL_DIR/lib/dns-runtime.sh"
     "$INSTALL_DIR/lib/dns-dnsmasq.sh"
     "$INSTALL_DIR/lib/firewall.sh"
@@ -359,6 +360,7 @@ load_libraries() {
         browser-firefox.sh \
         browser-native-host.sh \
         dns-validation.sh \
+        port-53.sh \
         dns-runtime.sh \
         dns-dnsmasq.sh \
         firewall-rule-helpers.sh \

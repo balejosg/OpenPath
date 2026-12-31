@@ -37,6 +37,9 @@ fi
 cleanup() {
     # Best-effort cleanup
     if [ -n "${CONTAINER_NAME:-}" ]; then
+        # OpenPath marks resolv.conf immutable; in a container that is Docker's
+        # bind-mounted file, which then blocks removing the container.
+        docker exec "$CONTAINER_NAME" chattr -i /etc/resolv.conf >/dev/null 2>&1 || true
         docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
     fi
 
@@ -87,6 +90,74 @@ require_dir() {
         echo "Missing required directory: $path" >&2
         exit 1
     fi
+}
+
+REAL_DNSMASQ_NEIGHBOR_PID=""
+REAL_DNSMASQ_NEIGHBOR_PID_FILE="/run/openpath-real-dnsmasq-neighbor.pid"
+REAL_DNSMASQ_NEIGHBOR_ADDRESS="127.0.0.101"
+REAL_DNSMASQ_NEIGHBOR_DOMAIN="vecino.test"
+REAL_DNSMASQ_NEIGHBOR_ANSWER="192.0.2.101"
+
+# Start a real dnsmasq neighbor, like the one libvirt runs for its virtual
+# networks: it does not read /etc/dnsmasq.conf, binds only its own address with
+# bind-interfaces, and answers an invented name.
+start_real_dnsmasq_neighbor() {
+    echo ""
+    echo "Starting real dnsmasq neighbor on ${REAL_DNSMASQ_NEIGHBOR_ADDRESS}:53..."
+
+    docker exec -i "$CONTAINER_NAME" bash -s <<EOF
+        set -euo pipefail
+        rm -f '$REAL_DNSMASQ_NEIGHBOR_PID_FILE' /tmp/openpath-real-dnsmasq-neighbor.log
+        dnsmasq --conf-file=/dev/null --no-resolv --bind-interfaces --listen-address=$REAL_DNSMASQ_NEIGHBOR_ADDRESS --port=53 --address=/$REAL_DNSMASQ_NEIGHBOR_DOMAIN/$REAL_DNSMASQ_NEIGHBOR_ANSWER --pid-file='$REAL_DNSMASQ_NEIGHBOR_PID_FILE' --user=root --log-facility=/tmp/openpath-real-dnsmasq-neighbor.log
+
+        for _ in \$(seq 1 20); do
+            if [ -s '$REAL_DNSMASQ_NEIGHBOR_PID_FILE' ] &&
+                dig +short +time=1 +tries=1 @$REAL_DNSMASQ_NEIGHBOR_ADDRESS $REAL_DNSMASQ_NEIGHBOR_DOMAIN A 2>/dev/null |
+                    grep -qx '$REAL_DNSMASQ_NEIGHBOR_ANSWER'; then
+                exit 0
+            fi
+            sleep 0.25
+        done
+
+        echo 'Real dnsmasq neighbor did not start or did not answer' >&2
+        cat /tmp/openpath-real-dnsmasq-neighbor.log >&2 || true
+        exit 1
+EOF
+
+    REAL_DNSMASQ_NEIGHBOR_PID="$(docker exec "$CONTAINER_NAME" bash -lc "cat '$REAL_DNSMASQ_NEIGHBOR_PID_FILE'" | tr -d '[:space:]')"
+    if [ -z "$REAL_DNSMASQ_NEIGHBOR_PID" ]; then
+        echo "Real dnsmasq neighbor pid file is empty" >&2
+        exit 1
+    fi
+    echo "✓ Real dnsmasq neighbor running on ${REAL_DNSMASQ_NEIGHBOR_ADDRESS}:53 (pid=$REAL_DNSMASQ_NEIGHBOR_PID)"
+}
+
+verify_real_dnsmasq_neighbor() {
+    local context="$1"
+    local current_pid=""
+    local answer=""
+
+    if ! docker exec "$CONTAINER_NAME" bash -lc "kill -0 $REAL_DNSMASQ_NEIGHBOR_PID 2>/dev/null"; then
+        echo "Real dnsmasq neighbor (pid $REAL_DNSMASQ_NEIGHBOR_PID) is not alive after ${context}" >&2
+        docker exec "$CONTAINER_NAME" cat /tmp/openpath-real-dnsmasq-neighbor.log >&2 2>/dev/null || true
+        exit 1
+    fi
+
+    current_pid="$(docker exec "$CONTAINER_NAME" bash -lc "cat '$REAL_DNSMASQ_NEIGHBOR_PID_FILE' 2>/dev/null || true" | tr -d '[:space:]')"
+    if [ "$current_pid" != "$REAL_DNSMASQ_NEIGHBOR_PID" ]; then
+        echo "Real dnsmasq neighbor pid changed after ${context}: expected $REAL_DNSMASQ_NEIGHBOR_PID, found ${current_pid:-none}" >&2
+        exit 1
+    fi
+
+    answer="$(docker exec "$CONTAINER_NAME" bash -lc \
+        "dig +short +time=2 +tries=1 @$REAL_DNSMASQ_NEIGHBOR_ADDRESS $REAL_DNSMASQ_NEIGHBOR_DOMAIN A 2>/dev/null | head -n 1" \
+        | tr -d '\r' || true)"
+    if [ "$answer" != "$REAL_DNSMASQ_NEIGHBOR_ANSWER" ]; then
+        echo "Real dnsmasq neighbor does not answer ${REAL_DNSMASQ_NEIGHBOR_DOMAIN} after ${context}: got '${answer:-no answer}'" >&2
+        exit 1
+    fi
+
+    echo "✓ Real dnsmasq neighbor still alive (pid $REAL_DNSMASQ_NEIGHBOR_PID) and answering ${REAL_DNSMASQ_NEIGHBOR_DOMAIN} after ${context}"
 }
 
 create_minimal_context() {
@@ -423,6 +494,84 @@ EOF
     echo "Agent self-update test completed"
 }
 
+run_package_prerm_test() {
+    echo ""
+    echo "Testing package upgrade path (prerm)..."
+
+    docker exec "$CONTAINER_NAME" bash -lc '
+        set -euo pipefail
+
+        workdir="/tmp/openpath-package-prerm"
+        build_log="$workdir/build.log"
+        dpkg_log="$workdir/dpkg.log"
+        current_version="$(cat /usr/local/lib/openpath/VERSION)"
+        target_version="$(CURRENT_VERSION="$current_version" python3 - <<'"'"'PY'"'"'
+import os
+import re
+
+raw = os.environ.get("CURRENT_VERSION", "4.1.0")
+parts = [int(p) for p in re.findall(r"\d+", raw)[:3]]
+while len(parts) < 3:
+    parts.append(0)
+parts[2] += 1
+print(f"{parts[0]}.{parts[1]}.{parts[2]}")
+PY
+)"
+        current_whitelist_conf="$(cat /etc/openpath/whitelist-url.conf 2>/dev/null || true)"
+
+        rm -rf "$workdir"
+        mkdir -p "$workdir"
+        cd /openpath
+        ./linux/scripts/build/build-deb.sh "$target_version" 1 >"$build_log" 2>&1
+
+        deb="/openpath/build/openpath-dnsmasq_${target_version}-1_amd64.deb"
+        if ! dpkg -i "$deb" >"$dpkg_log" 2>&1; then
+            echo "Package upgrade failed"
+            cat "$dpkg_log"
+            cat "$build_log"
+            exit 1
+        fi
+
+        if ! dpkg -s openpath-dnsmasq 2>/dev/null | grep -q "Version: ${target_version}-1"; then
+            echo "Package upgrade did not install version ${target_version}-1"
+            cat "$dpkg_log"
+            exit 1
+        fi
+
+        if [ "$(cat /usr/local/lib/openpath/VERSION)" != "$target_version" ]; then
+            echo "Package upgrade did not update /usr/local/lib/openpath/VERSION to ${target_version}"
+            cat "$dpkg_log"
+            exit 1
+        fi
+
+        if [ "$(cat /etc/openpath/whitelist-url.conf 2>/dev/null || true)" != "$current_whitelist_conf" ]; then
+            echo "Package upgrade did not preserve whitelist-url.conf"
+            cat "$dpkg_log"
+            exit 1
+        fi
+
+        if [ ! -f /etc/dnsmasq.d/openpath.conf ]; then
+            echo "/etc/dnsmasq.d/openpath.conf missing after package upgrade"
+            cat "$dpkg_log"
+            exit 1
+        fi
+
+        if ! systemctl is-active --quiet dnsmasq; then
+            echo "dnsmasq is not active after package upgrade"
+            cat "$dpkg_log"
+            exit 1
+        fi
+
+        if [ ! -x /usr/local/bin/openpath-self-update.sh ]; then
+            echo "Package upgrade removed the installed self-update command"
+            cat "$dpkg_log"
+            exit 1
+        fi
+    '
+
+    echo "Package upgrade (prerm) test completed"
+}
+
 run_agent_bridge_and_rollback_test() {
     echo ""
     echo "Testing agent bridge upgrade and rollback mechanism..."
@@ -731,9 +880,14 @@ main() {
     fi
 
     run_whitelist_update_test
+    start_real_dnsmasq_neighbor
     run_agent_self_update_test
+    verify_real_dnsmasq_neighbor "agent self-update"
+    run_package_prerm_test
+    verify_real_dnsmasq_neighbor "package prerm"
     run_agent_bridge_and_rollback_test
     verify_linux_uninstall
+    verify_real_dnsmasq_neighbor "uninstall"
 
     echo ""
     echo "Linux E2E tests passed"

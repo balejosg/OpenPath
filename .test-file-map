@@ -208,6 +208,7 @@ tests/e2e/student-flow/backend-harness-cli.ts|tests/e2e/student-flow/backend-har
 linux/install.sh|tests/install.bats,tests/linux-e2e.bats
 linux/lib/common.sh|tests/install.bats,tests/captive-portal.bats,tests/openpath-update.bats,tests/dns-dnsmasq-allowed-paths.bats
 linux/lib/dns-validation.sh|tests/dns.bats,tests/common.bats,tests/captive-portal.bats
+linux/lib/port-53.sh|tests/port-53.bats,tests/install.bats,tests/dns.bats
 linux/lib/dns-runtime.sh|tests/dns.bats,tests/common.bats,tests/captive-portal.bats,tests/openpath-update.bats
 linux/lib/dns-dnsmasq.sh|tests/dns.bats,tests/common.bats,tests/captive-portal.bats,tests/repo-config/failure-semantics-contracts.test.mjs,tests/dns-dnsmasq-allowed-paths.bats
 linux/lib/browser.sh|tests/browser_policy.bats,tests/browser_firefox_extension.bats,tests/browser_native_host.bats,tests/browser_chromium.bats,tests/linux-e2e.bats

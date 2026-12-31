@@ -43,6 +43,17 @@ else
     exit 1
 fi
 
+if [ -f "$INSTALL_DIR/lib/port-53.sh" ]; then
+    # shellcheck source=/usr/local/lib/openpath/lib/port-53.sh
+    source "$INSTALL_DIR/lib/port-53.sh"
+elif [ -f "$SCRIPT_DIR/../../lib/port-53.sh" ]; then
+    # shellcheck source=../../lib/port-53.sh
+    source "$SCRIPT_DIR/../../lib/port-53.sh"
+else
+    echo "ERROR: port-53.sh not found" >&2
+    exit 1
+fi
+
 if [ -f "$INSTALL_DIR/lib/openpath-self-update-metadata.sh" ]; then
     # shellcheck source=/usr/local/lib/openpath/lib/openpath-self-update-metadata.sh
     source "$INSTALL_DIR/lib/openpath-self-update-metadata.sh"
