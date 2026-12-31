@@ -6,15 +6,22 @@ name: Windows First Visit Lab
 # in AMO: it consumes the exact `windows-offline-template` artifact of a
 # release-scripts run.
 
+# No cron trigger on purpose: GitHub started the 02:17 UTC one between 07:58 and
+# 09:53 UTC on 15 of 15 days, so the two-hour nightly held the only lab runner
+# during the working morning. An operator-host timer dispatches it with
+# nightly=true at 03:30 Europe/Madrid.
 on:
   workflow_run:
     workflows: ['Release Installation Scripts']
     types: [completed]
     branches: [main]
-  schedule:
-    - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
+      nightly:
+        description: 'nightly run: uses the nightly scenario plan and ignores scenarios and repetitions'
+        required: false
+        default: false
+        type: boolean
       template_run_id:
         description: 'release-scripts run id that produced windows-offline-template'
         required: false
@@ -65,15 +72,35 @@ permissions:
   actions: read
 
 jobs:
+  # A release (or the nightly timer) starts this lane and the WEDU lab together,
+  # and both need the only lab runner. The WEDU lab first compiles on a hosted
+  # runner for over a minute, so without this wait the 40-minute lane often got
+  # the runner ahead of the 12-minute one.
+  let-wedu-lab-queue-first:
+    name: Let the WEDU lab queue first
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: >-
+      inputs.nightly ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success')
+    steps:
+      - name: Wait for the WEDU lab to reach the runner queue
+        run: sleep 300
+
   first-visit:
     name: Windows first visit lab
+    needs: let-wedu-lab-queue-first
     runs-on: [self-hosted, Linux, X64, proxmox, openpath]
     # Phase 5.2 C4: 8 scenes x 30-min scene budget + overhead = 255 min, under
     # the 80% limit (288 min) with margin.
     timeout-minutes: 360
+    # The wait above is skipped by manual dispatches, and its failure must not
+    # stop the lane either.
     if: >-
-      github.event_name != 'workflow_run' ||
-      github.event.workflow_run.conclusion == 'success'
+      !cancelled() &&
+      (github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'success')
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -129,7 +156,7 @@ jobs:
           REQUESTED_REPETITIONS: ${{ inputs.repetitions }}
         run: |
           Import-Module (Resolve-Path 'tests/e2e/ci/first-visit/FirstVisitLanePlan.psm1') -Force
-          $plan = Get-OpenPathFirstVisitScenarioPlan -EventName "${{ github.event_name }}" -RequestedScenarios $env:REQUESTED_SCENARIOS -RequestedRepetitions $env:REQUESTED_REPETITIONS
+          $plan = Get-OpenPathFirstVisitScenarioPlan -EventName "${{ inputs.nightly && 'schedule' || github.event_name }}" -RequestedScenarios $env:REQUESTED_SCENARIOS -RequestedRepetitions $env:REQUESTED_REPETITIONS
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "scenarios=$($plan.scenarios)"
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "repetitions=$($plan.repetitions)"
           Write-Host "first-visit plan: scenarios=$($plan.scenarios) repetitions=$($plan.repetitions) source=$($plan.source)"

@@ -37,8 +37,9 @@ function Get-OpenPathFirstVisitScenarioPlan {
     Scenarios and repetitions for the current trigger.
     .DESCRIPTION
     workflow_run (after a successful REL): W and B, each with the X pass in the
-    same session.  schedule (nightly): W, W2, B and the floor control with X,
-    two repetitions.  workflow_dispatch: whatever the caller asked for.
+    same session.  schedule (the nightly, dispatched with nightly=true): W, W2, B
+    and the floor control with X, two repetitions.  workflow_dispatch: whatever
+    the caller asked for.
     #>
     [CmdletBinding()]
     param(
@@ -70,16 +71,47 @@ function Get-OpenPathFirstVisitScenarioPlan {
     }
 }
 
+function Get-OpenPathFirstVisitScopeCandidates {
+    <#
+    .SYNOPSIS
+    Commits that may serve as the diff base, newest first.
+    .DESCRIPTION
+    A base stands for "everything up to here was evaluated". Only an automatic
+    lane run that finished as success or failure proves that for its own commit:
+    when a release fails or is cancelled the lane run ends as skipped, and
+    diffing against it hid the changes of that release from the next run. A
+    manual or nightly run may test an older template than its commit, so it does
+    not count either. Successful release-scripts runs remain the fallback, except
+    for commits whose lane run is known not to have evaluated them.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()][object[]]$LaneRuns = @(),
+        [AllowNull()][object[]]$ReleaseRuns = @()
+    )
+    $evaluated = @()
+    $notEvaluated = @()
+    foreach ($run in @($LaneRuns)) {
+        if ([string](Get-FirstVisitPlanField -InputObject $run -Name 'event') -ne 'workflow_run') { continue }
+        $sha = [string](Get-FirstVisitPlanField -InputObject $run -Name 'head_sha')
+        if ([string]::IsNullOrWhiteSpace($sha)) { continue }
+        if ([string](Get-FirstVisitPlanField -InputObject $run -Name 'conclusion') -in @('success', 'failure')) { $evaluated += $sha }
+        else { $notEvaluated += $sha }
+    }
+    $released = @($ReleaseRuns | ForEach-Object { [string](Get-FirstVisitPlanField -InputObject $_ -Name 'head_sha') } |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and $_ -notin $notEvaluated })
+    return @(@($evaluated) + @($released) | Select-Object -Unique | ForEach-Object { [pscustomobject]@{ sha = $_ } })
+}
+
 function Get-OpenPathFirstVisitScopeDecision {
     <#
     .SYNOPSIS
     Pure decision for the workflow_run range check.
     .DESCRIPTION
-    Candidates are the previous evaluations of this lane and the previous
-    successful release-scripts runs, newest first. The first candidate that is
-    an ancestor of the head provides the base for the diff. No comparable base
-    (or an undeterminable diff) fails open: the lane that captures the broken
-    first visit must never silently skip.
+    Candidates come from Get-OpenPathFirstVisitScopeCandidates, newest first. The
+    first candidate that is an ancestor of the head provides the base for the
+    diff. No comparable base (or an undeterminable diff) fails open: the lane that
+    captures the broken first visit must never silently skip.
     #>
     [CmdletBinding()]
     param(
@@ -132,4 +164,4 @@ function Get-FirstVisitPlanField {
     return $property.Value
 }
 
-Export-ModuleMember -Function Test-OpenPathFirstVisitRelevantPath, Get-OpenPathFirstVisitScenarioPlan, Get-OpenPathFirstVisitScopeDecision
+Export-ModuleMember -Function Test-OpenPathFirstVisitRelevantPath, Get-OpenPathFirstVisitScenarioPlan, Get-OpenPathFirstVisitScopeCandidates, Get-OpenPathFirstVisitScopeDecision

@@ -1442,6 +1442,38 @@ Write-Output ('SKIPPED=' + [string]`$result.Result.skipped)
             $schedule.reason | Should -Be 'non-workflow-run'
         }
 
+        It 'Never diffs against a commit the lane did not evaluate' {
+            # Shape of 2026-12-28: the releases of skipped-1 and cancelled-1 did
+            # not finish, so their lane runs evaluated nothing.
+            $laneRuns = @(
+                [pscustomobject]@{ head_sha = 'skipped-1'; event = 'workflow_run'; conclusion = 'skipped' }
+                [pscustomobject]@{ head_sha = 'cancelled-1'; event = 'workflow_run'; conclusion = 'cancelled' }
+                [pscustomobject]@{ head_sha = 'running-1'; event = 'workflow_run'; conclusion = $null }
+                [pscustomobject]@{ head_sha = 'nightly-1'; event = 'schedule'; conclusion = 'success' }
+                [pscustomobject]@{ head_sha = 'manual-1'; event = 'workflow_dispatch'; conclusion = 'success' }
+                [pscustomobject]@{ head_sha = 'red-1'; event = 'workflow_run'; conclusion = 'failure' }
+                [pscustomobject]@{ head_sha = 'green-1'; event = 'workflow_run'; conclusion = 'success' }
+            )
+            $releaseRuns = @(
+                [pscustomobject]@{ head_sha = 'cancelled-1'; conclusion = 'success' }
+                [pscustomobject]@{ head_sha = 'green-1'; conclusion = 'success' }
+                [pscustomobject]@{ head_sha = 'released-1'; conclusion = 'success' }
+            )
+            $candidates = @(Get-OpenPathFirstVisitScopeCandidates -LaneRuns $laneRuns -ReleaseRuns $releaseRuns)
+            @($candidates | ForEach-Object { $_.sha }) | Should -Be @('red-1', 'green-1', 'released-1')
+            @(Get-OpenPathFirstVisitScopeCandidates).Count | Should -Be 0
+
+            # The skipped release changed the product and the head only the docs:
+            # the lane must still run.
+            $decision = Get-OpenPathFirstVisitScopeDecision -EventName 'workflow_run' -HeadSha 'head-1' -Candidates $candidates -IsAncestor { param($base, $head) return $true } -DiffFiles {
+                param($base, $head)
+                if ($base -eq 'skipped-1') { return @('docs/readme.md') }
+                return @('docs/readme.md', 'windows/lib/AppControl.psm1')
+            }
+            $decision.run | Should -BeTrue
+            $decision.base | Should -Be 'red-1'
+        }
+
         It 'Keeps every PowerShell workflow run block parseable' {
             $workflowPath = Join-Path $PSScriptRoot '..\..\.github\workflows\windows-first-visit-lab.yml'
             $lines = @(Get-Content -LiteralPath $workflowPath)

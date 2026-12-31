@@ -7,6 +7,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 
+import { getJob, getJobNeeds, getRunsOn, readWorkflow } from './helpers/workflow-yaml.mjs';
 import { projectRoot } from './support.mjs';
 
 function read(relativePath) {
@@ -33,8 +34,11 @@ describe('first-visit lane contract', () => {
     const workflow = read(workflowPath);
     assert.match(workflow, /workflow_run:/u);
     assert.match(workflow, /workflows: \['Release Installation Scripts'\]/u);
-    assert.match(workflow, /schedule:/u);
-    assert.match(workflow, /cron: '17 2 \* \* \*'/u);
+    // GitHub started the old cron run hours late, in working time: a timer
+    // outside GitHub dispatches the nightly plan instead.
+    assert.doesNotMatch(workflow, /^\s*schedule:/mu);
+    assert.match(workflow, /^ {6}nightly:$/mu);
+    assert.match(workflow, /-EventName "\$\{\{ inputs\.nightly && 'schedule' \|\| /u);
     assert.match(workflow, /workflow_dispatch:/u);
     assert.match(workflow, /template_run_id:/u);
     assert.match(workflow, /template_sha:/u);
@@ -64,6 +68,18 @@ describe('first-visit lane contract', () => {
       /'settled,hot:1,class-boot,floor,update-contention:1,host-recovery:1'; repetitions = 2; source = 'schedule'/u
     );
     assert.match(workflow, /actions\/upload-artifact@v7/u);
+  });
+
+  test('the lane lets the shorter WEDU lab take the shared runner first', () => {
+    const workflow = readWorkflow(workflowPath);
+    const wait = getJob(workflow, 'let-wedu-lab-queue-first', workflowPath);
+    // Waiting on the lab runner itself would block the lab it waits for.
+    assert.deepEqual(getRunsOn(wait), ['ubuntu-latest']);
+    const lane = getJob(workflow, 'first-visit', workflowPath);
+    assert.deepEqual(getJobNeeds(lane), ['let-wedu-lab-queue-first']);
+    // Without a status function, the skipped wait of a manual dispatch would
+    // skip the lane too.
+    assert.match(String(lane.if), /!cancelled\(\)/u);
   });
 
   test('the lane consumes the exact template and never signs in AMO', () => {

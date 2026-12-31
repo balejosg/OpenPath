@@ -623,3 +623,30 @@ runner disappears mid-shard, that shard fails and must be rerun before
 publishing a canary for that SHA.
 
 Follow-up: compare after about ten Windows pushes.
+
+## Lab runner queue (2026-12-31)
+
+Measured from the Actions API for 2026-12-17 to 2026-12-31 on
+`openpath-linux-102`, the only runner that controls the Proxmox labs:
+
+- It did 67 h of work: 38.9 h Windows First Visit Lab, 19.0 h Windows Desktop
+  Survival and 8.9 h WEDU captive portal lab.
+- Its jobs waited 27.8 h in the queue. The WEDU labs that a release dispatches
+  waited 8.6 h of them, up to 125 min.
+- GitHub started the two 02:17 UTC cron runs between 07:49 and 09:53 UTC on all
+  15 days. The first-visit nightly takes about two hours.
+- Three automatic first-visit runs found no relevant change because they diffed
+  against a commit whose own lane run was skipped (heads `43131e23`, `47a1a752`
+  and `04d167c0`). The next nightly covered those changes.
+
+Change: a timer outside GitHub dispatches both nightlies at 03:30 Europe/Madrid,
+automatic and nightly first-visit runs give way to the WEDU lab for five minutes,
+and the first-visit diff base must be a commit that the lane evaluated. Replaying
+the same jobs with the first two changes gives 12.2 h of waiting, 1.1 h of it for
+the WEDU labs of a release.
+
+Do not add a second runner for these labs yet. The WEDU lab and Windows Desktop
+Survival both roll back VM 110 but take different host locks, so only the single
+runner keeps them apart.
+
+Follow-up: compare after two weeks.

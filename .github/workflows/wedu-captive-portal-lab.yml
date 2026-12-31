@@ -1,5 +1,8 @@
 name: WEDU Captive Portal Lab E2E
 
+# No cron trigger on purpose: GitHub started the 02:17 UTC one five to seven
+# hours late every day. An operator-host timer dispatches the nightly run at
+# 03:30 Europe/Madrid.
 on:
   workflow_dispatch:
     inputs:
@@ -7,8 +10,6 @@ on:
         description: Direct Windows diagnostic timeout in seconds.
         required: false
         default: '900'
-  schedule:
-    - cron: '17 2 * * *'
 
 permissions:
   actions: read

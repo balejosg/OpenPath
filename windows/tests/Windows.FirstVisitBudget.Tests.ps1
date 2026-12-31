@@ -7,7 +7,8 @@ Describe 'First-visit lane budgets (Phase 5.2 C4)' {
         Import-Module (Join-Path $PSScriptRoot '..\..\tests\e2e\ci\first-visit\FirstVisitLanePlan.psm1') -Force
         $workflowPath = Join-Path $PSScriptRoot '..\..\.github\workflows\windows-first-visit-lab.yml'
         $workflowText = Get-Content -LiteralPath $workflowPath -Raw
-        $timeoutMatch = [regex]::Match($workflowText, 'timeout-minutes:\s*(\d+)')
+        # The lane job's own limit: another job of the workflow has a shorter one.
+        $timeoutMatch = [regex]::Match($workflowText, '(?ms)^  first-visit:.*?timeout-minutes:\s*(\d+)')
         $script:WorkflowTimeoutMinutes = if ($timeoutMatch.Success) { [int]$timeoutMatch.Groups[1].Value } else { -1 }
     }
 

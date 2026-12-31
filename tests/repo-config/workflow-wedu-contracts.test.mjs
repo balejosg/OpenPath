@@ -26,17 +26,16 @@ import { assertUploadsBothRustExecutables, projectRoot, readText } from './suppo
 const FORBIDDEN_DOWNSTREAM_LOWER = ['class', 'room', 'path'].join('');
 const FORBIDDEN_DOWNSTREAM_PASCAL = ['Class', 'room', 'Path'].join('');
 
-test('WEDU captive portal lab workflow is manual or nightly and restores the shared runner', () => {
+test('WEDU captive portal lab workflow is dispatch-only and restores the shared runner', () => {
   const workflow = readWorkflow('.github/workflows/wedu-captive-portal-lab.yml');
   const script = readText('scripts/run-wedu-captive-portal-lab-ci.sh');
   const controller = readText('scripts/lib/wedu-captive-portal-lab-controller.sh');
 
   assert.ok(hasTrigger(workflow, 'workflow_dispatch'), 'WEDU lab should allow manual dispatch');
-  assert.ok(hasTrigger(workflow, 'schedule'), 'WEDU lab should run on a nightly schedule');
   assertNoTriggers(
     workflow,
-    ['pull_request', 'push'],
-    'WEDU lab must not run on pull requests or pushes'
+    ['pull_request', 'push', 'schedule'],
+    'WEDU lab must not run on pull requests, pushes or the late GitHub cron'
   );
 
   const job = getJob(workflow, 'wedu-lab', 'wedu-captive-portal-lab.yml');

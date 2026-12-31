@@ -3,7 +3,8 @@
 #
 # Candidates, newest first, are queried from the GitHub REST API (the lab
 # runner does not ship the gh CLI):
-#   1. previous runs of this workflow on main (evaluated, any conclusion),
+#   1. previous automatic runs of this workflow on main that evaluated their
+#      commit (skipped and cancelled runs did not),
 #   2. previous successful release-scripts runs on main.
 # The first candidate that is an ancestor of head_sha provides the diff base.
 # Without a comparable base the lane fails open and runs.
@@ -21,15 +22,15 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'FirstVisitLanePlan.psm1') -Force
 
-function Get-FirstVisitRunShas {
-    param([string]$Workflow, [string]$Status = '')
+function Get-FirstVisitRuns {
+    param([string]$Workflow, [string]$Filter = '')
     if ([string]::IsNullOrWhiteSpace($Token) -or [string]::IsNullOrWhiteSpace($Repository)) { return @() }
     $uri = "$ApiBase/repos/$Repository/actions/workflows/$Workflow/runs?branch=main&per_page=30"
-    if ($Status) { $uri += "&status=$Status" }
+    if ($Filter) { $uri += "&$Filter" }
     try {
         $headers = @{ Authorization = "Bearer $Token"; Accept = 'application/vnd.github+json' }
         $response = Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec 60 -ErrorAction Stop
-        return @($response.workflow_runs | ForEach-Object { [string]$_.head_sha })
+        return @($response.workflow_runs)
     }
     catch {
         Write-Host "first-visit scope: unable to list $Workflow runs: $($_.Exception.Message)"
@@ -37,13 +38,9 @@ function Get-FirstVisitRunShas {
     }
 }
 
-$candidates = @()
-$seen = @{}
-foreach ($sha in @(Get-FirstVisitRunShas -Workflow 'windows-first-visit-lab.yml') + @(Get-FirstVisitRunShas -Workflow 'release-scripts.yml' -Status 'success')) {
-    if ([string]::IsNullOrWhiteSpace($sha) -or $seen.ContainsKey($sha)) { continue }
-    $seen[$sha] = $true
-    $candidates += [pscustomobject]@{ sha = $sha }
-}
+$candidates = @(Get-OpenPathFirstVisitScopeCandidates `
+        -LaneRuns @(Get-FirstVisitRuns -Workflow 'windows-first-visit-lab.yml' -Filter 'event=workflow_run') `
+        -ReleaseRuns @(Get-FirstVisitRuns -Workflow 'release-scripts.yml' -Filter 'status=success'))
 
 $isAncestor = {
     param($Base, $Head)

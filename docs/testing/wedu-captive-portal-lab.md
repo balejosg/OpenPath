@@ -20,8 +20,10 @@ The healthcheck and Linux client smoke lanes are optional preflight only and do 
 
 ## Workflow Triggers
 
-`.github/workflows/wedu-captive-portal-lab.yml` is manual plus nightly. It must
-not run on `push` or `pull_request`.
+`.github/workflows/wedu-captive-portal-lab.yml` runs only by dispatch: manual,
+from a release, or nightly at 03:30 Europe/Madrid from a timer on the operator
+host. It must not run on `push`, `pull_request` or `schedule`; GitHub started the
+former cron run hours late, in working time.
 
 `.github/workflows/wedu-gateway-healthcheck.yml` runs hourly (cron `7 * * * *`)
 and on manual dispatch. It is also invoked as a blocking preflight step inside

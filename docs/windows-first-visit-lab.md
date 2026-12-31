@@ -210,11 +210,22 @@ gh workflow run windows-first-visit-lab.yml -f template_run_id=<rel-run-id> \
 #   firefox-extension/src/**, firefox-extension/native/**, windows/lib/**,
 #   windows/scripts/**, tests/e2e/ci/first-visit/** or the lane itself
 #   (an undeterminable range fails open): W, B and U, one repetition each;
-# - nightly (02:17): settled, hot, class-boot and floor with two repetitions
-#   plus update-contention once (9 scenes: 9 x 30-min worst-case scene budget +
+# - nightly (03:30 Europe/Madrid, dispatched with nightly=true): settled,
+#   class-boot and floor with two repetitions plus hot, update-contention and
+#   host-recovery once (9 scenes: 9 x 30-min worst-case scene budget +
 #   15 min overhead = 285 min <= 288 min = 80% of the 360-min job timeout);
 # - dispatch: exactly the scenarios/repetitions requested.
 ```
+
+The comparable base is the newest commit that an automatic lane run evaluated.
+Skipped and cancelled lane runs, manual dispatches and nightlies never count as
+a base, so the changes of a failed release stay in the range of the next run.
+
+GitHub has no cron trigger for the nightly because it started those runs hours
+late, in working time. A timer on the operator host runs
+`gh workflow run windows-first-visit-lab.yml -f nightly=true` instead. Automatic
+and nightly runs first wait five minutes on a hosted runner, so the shorter WEDU
+lab started by the same release or timer takes the shared lab runner first.
 
 The lane serializes with the desktop-survival suite through the same lab lock
 (see below) and never signs in AMO: it consumes the `windows-offline-template`
