@@ -275,17 +275,24 @@ void describe('machine app requests routes', () => {
     const response = await apiRequest('/api/machines/client-config', { token });
     assert.equal(response.status, 200);
     assert.deepEqual(response.body?.appControl, { approvedApplications: [] });
-    assert.deepEqual(response.body.branding, { name: null });
+    assert.deepEqual(response.body.branding, { name: null, iconPath: null });
   });
 
   void test('client-config returns the configured brand name', async () => {
     const { token } = await createClassroomWithMachine('app-brand-config');
     const originalConfig = config;
     try {
-      setConfigForTests({ ...originalConfig, brandName: 'Example School' });
+      setConfigForTests({
+        ...originalConfig,
+        brandName: 'Example School',
+        brandIconPath: '/brand/example.ico',
+      });
       const response = await apiRequest('/api/machines/client-config', { token });
       assert.equal(response.status, 200);
-      assert.deepEqual(response.body?.branding, { name: 'Example School' });
+      assert.deepEqual(response.body?.branding, {
+        name: 'Example School',
+        iconPath: '/brand/example.ico',
+      });
     } finally {
       setConfigForTests(originalConfig);
     }

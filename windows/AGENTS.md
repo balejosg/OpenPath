@@ -130,7 +130,7 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/NativeHost.State.ps1`: guards loading the whitelist parser in contexts that imported Common.
 - `internal/Network.BridgeFilters.ps1`: bridged-adapter mode of virtual machines.
 - `internal/Network.VmInternet.ps1`: cuts or allows Internet and USB of VirtualBox guests (`config.vmInternet`): firewall rules per VirtualBox program, VirtualBox USB drivers, take-back of captured adapters; a machine that keeps one for two minutes is closed after an on-screen notice. Reconciled by the update cycle and, every minute, the watchdog; also loaded by `Firewall.psm1` and the installer cleanup, so it only defines functions.
-- `internal/OpenPathConfig.Model.ps1`: config model helpers, including brand name cleaning and fallback.
+- `internal/OpenPathConfig.Model.ps1`: config model helpers, including brand name and brand icon path cleaning and fallbacks.
 - `internal/PolicyStore.Owner.ps1`: Windows policy owner detection (RSoP, local Registry.pol, MDM, registry).
 - `internal/PolicyStore.RegistryPol.ps1`: Registry.pol (PReg) and gpt.ini codec for the local GPO store.
 - `internal/RotateToken.Compat.ps1`
@@ -144,7 +144,7 @@ Leaf helpers in `lib/internal/` (only modules with a top-of-file header have a d
 - `internal/SessionProcess.ps1`: runs one executable from SYSTEM as the user of an interactive session, or shows that user a message (C# compiled on first use).
 - `internal/Sse.Coalescer.ps1`: SSE update coalescer mirroring `linux/lib/sse-update-coalescer.sh`.
 - `internal/TaskRunner.ps1`
-- `internal/Tray.Build.ps1`: tray executable build and lifecycle; compiles the configured brand name into the executable title; optional for enforcement.
+- `internal/Tray.Build.ps1`: tray executable build and lifecycle; compiles the configured brand name and icon into the executable; optional for enforcement.
 - `internal/Update.Script.Apply.ps1`
 - `internal/Update.Script.Config.ps1`
 - `internal/Update.Script.Rollback.ps1`

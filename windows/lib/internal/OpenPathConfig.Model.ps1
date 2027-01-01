@@ -132,6 +132,75 @@ function Get-OpenPathBrandName {
     }
 }
 
+function ConvertTo-OpenPathBrandIconPath {
+    <#
+    .SYNOPSIS
+    Cleans a server brand icon path into a safe root-relative path of at most 300 characters.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Path = $null
+    )
+
+    try {
+        if ($Path -isnot [string]) {
+            return ''
+        }
+        $text = ([string]$Path).Trim()
+        if ($text.Length -eq 0 -or $text.Length -gt 300) {
+            return ''
+        }
+        if ($text.Length -le 1 -or -not $text.StartsWith('/')) {
+            return ''
+        }
+        if ($text[1] -eq '/' -or $text[1] -eq '\') {
+            return ''
+        }
+        for ($index = 0; $index -lt $text.Length; $index++) {
+            $character = $text[$index]
+            if ($character -eq '\' -or [char]::IsControl($character) -or [char]::IsWhiteSpace($character)) {
+                return ''
+            }
+        }
+        return $text
+    }
+    catch {
+        return ''
+    }
+}
+
+function Get-OpenPathBrandIconPath {
+    <#
+    .SYNOPSIS
+    Returns the cleaned config brand icon path, or an empty string when missing or invalid. Never throws.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object]$Config = $null
+    )
+
+    try {
+        $value = $null
+        if ($null -ne $Config) {
+            if ($Config -is [System.Collections.IDictionary]) {
+                if ($Config.Contains('brandIconPath')) {
+                    $value = $Config['brandIconPath']
+                }
+            }
+            elseif ($Config -isnot [string] -and $Config -isnot [System.ValueType] -and $Config -isnot [System.Array] -and
+                $Config.PSObject -and $Config.PSObject.Properties['brandIconPath']) {
+                $value = $Config.brandIconPath
+            }
+        }
+        return (ConvertTo-OpenPathBrandIconPath -Path $value)
+    }
+    catch {
+        return ''
+    }
+}
+
 function ConvertTo-OpenPathNormalizedConfig {
     # converts a hashtable or pscustomobject config into a normalized pscustomobject with trimmed urls and validated numeric defaults
     param(

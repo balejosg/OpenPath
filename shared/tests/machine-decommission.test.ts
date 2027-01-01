@@ -158,7 +158,15 @@ describe('MachineClientConfigResponseSchema', () => {
     );
   });
 
-  it('accepts optional branding with a name or null', () => {
+  it('accepts optional branding with a name, icon path or null', () => {
+    assert.deepEqual(
+      MachineClientConfigResponseSchema.parse({
+        success: true,
+        captivePortalDomains: [],
+        branding: { name: 'Example School', iconPath: '/brand/example.ico' },
+      }).branding,
+      { name: 'Example School', iconPath: '/brand/example.ico' }
+    );
     assert.deepEqual(
       MachineClientConfigResponseSchema.parse({
         success: true,
@@ -166,6 +174,14 @@ describe('MachineClientConfigResponseSchema', () => {
         branding: { name: 'Example School' },
       }).branding,
       { name: 'Example School' }
+    );
+    assert.deepEqual(
+      MachineClientConfigResponseSchema.parse({
+        success: true,
+        captivePortalDomains: [],
+        branding: { name: null, iconPath: null },
+      }).branding,
+      { name: null, iconPath: null }
     );
     assert.deepEqual(
       MachineClientConfigResponseSchema.parse({

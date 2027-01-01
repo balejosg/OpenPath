@@ -7,7 +7,7 @@ $script:OpenPathUpdateRuntimeRoot = ''
 . (Join-Path $PSScriptRoot 'internal\Common.MachineToken.ps1')
 . (Join-Path $PSScriptRoot 'internal\Decommission.ps1')
 . (Join-Path $PSScriptRoot 'internal\RuntimeDependency.Worker.ps1')
-if (-not (Get-Command -Name 'ConvertTo-OpenPathBrandName' -ErrorAction SilentlyContinue)) {
+if (-not (Get-Command -Name 'ConvertTo-OpenPathBrandIconPath' -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot 'internal\OpenPathConfig.Model.ps1')
 }
 
@@ -316,6 +316,41 @@ function ConvertTo-OpenPathMachineClientConfigVmInternet {
     return [pscustomobject][ordered]@{ blocked = [bool]$VmInternet.blocked; allowedUntil = $until }
 }
 
+function Get-OpenPathMachineClientConfigBrandingValue {
+    <#
+    .SYNOPSIS
+    Reads one named property from a branding object or dictionary, preserving the difference between missing and null.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()][object]$Branding = $null,
+        [Parameter(Mandatory = $true)][string]$Name
+    )
+
+    $result = [pscustomobject]@{ HasValue = $false; Value = $null }
+    if ($null -eq $Branding) {
+        return $result
+    }
+    if ($Branding -is [System.Collections.IDictionary]) {
+        if ($Branding.Contains($Name)) {
+            $result.HasValue = $true
+            $result.Value = $Branding[$Name]
+        }
+        return $result
+    }
+    if ($Branding -is [string] -or $Branding -is [System.ValueType] -or $Branding -is [System.Array]) {
+        return $result
+    }
+    if ($Branding.PSObject) {
+        $property = $Branding.PSObject.Properties[$Name]
+        if ($null -ne $property) {
+            $result.HasValue = $true
+            $result.Value = $property.Value
+        }
+    }
+    return $result
+}
+
 function Sync-OpenPathMachineClientConfig {
     <#
     .SYNOPSIS
@@ -327,7 +362,9 @@ function Sync-OpenPathMachineClientConfig {
     { blocked, allowedUntil } (ISO UTC text); a successful response without it removes the property, and
     an API error keeps the last one so an expiry still applies offline. branding.name is cleaned and stored
     as brandName when a successful response carries it and removed when it is null, empty or non-textual;
-    a response without branding keeps the stored value. requestToken is
+    branding.iconPath is cleaned with the same root-relative rules and stored as brandIconPath, and removed
+    when it is null, empty or not a valid root-relative path; a response without branding or without that
+    property keeps the stored value. requestToken is
     opaque text that only a successful response changes: it is stored when new and removed when the
     response carries no usable one. Silently skips on
     network or API errors to avoid blocking the update cycle. Returns Config (the possibly updated config) and
@@ -353,6 +390,8 @@ function Sync-OpenPathMachineClientConfig {
     $incomingRequestToken = ''
     $brandNameChanged = $false
     $incomingBrandName = ''
+    $brandIconPathChanged = $false
+    $incomingBrandIconPath = ''
 
     if (-not $apiUrl -or -not $machineToken) {
         return [pscustomobject]@{ Config = $Config; DecommissionCommandId = $null }
@@ -467,26 +506,9 @@ function Sync-OpenPathMachineClientConfig {
 
             if ($response.PSObject.Properties['branding']) {
                 $brandingValue = $response.branding
-                $hasBrandingName = $false
-                $rawBrandName = $null
-                if ($null -ne $brandingValue) {
-                    if ($brandingValue -is [System.Collections.IDictionary]) {
-                        if ($brandingValue.Contains('name')) {
-                            $hasBrandingName = $true
-                            $rawBrandName = $brandingValue['name']
-                        }
-                    }
-                    elseif ($brandingValue -isnot [string] -and $brandingValue -isnot [System.ValueType] -and
-                        $brandingValue -isnot [System.Array]) {
-                        $nameProperty = $brandingValue.PSObject.Properties['name']
-                        if ($null -ne $nameProperty) {
-                            $hasBrandingName = $true
-                            $rawBrandName = $nameProperty.Value
-                        }
-                    }
-                }
-                if ($hasBrandingName) {
-                    $candidateBrandName = ConvertTo-OpenPathBrandName -Name $rawBrandName
+                $brandNameProperty = Get-OpenPathMachineClientConfigBrandingValue -Branding $brandingValue -Name 'name'
+                if ($brandNameProperty.HasValue) {
+                    $candidateBrandName = ConvertTo-OpenPathBrandName -Name $brandNameProperty.Value
                     if ($candidateBrandName) {
                         $currentBrandName = if ($Config.PSObject.Properties['brandName']) { [string]$Config.brandName } else { '' }
                         if ($currentBrandName -cne $candidateBrandName) {
@@ -499,11 +521,26 @@ function Sync-OpenPathMachineClientConfig {
                         $incomingBrandName = ''
                     }
                 }
+                $brandIconProperty = Get-OpenPathMachineClientConfigBrandingValue -Branding $brandingValue -Name 'iconPath'
+                if ($brandIconProperty.HasValue) {
+                    $candidateBrandIconPath = ConvertTo-OpenPathBrandIconPath -Path $brandIconProperty.Value
+                    if ($candidateBrandIconPath) {
+                        $currentBrandIconPath = if ($Config.PSObject.Properties['brandIconPath']) { [string]$Config.brandIconPath } else { '' }
+                        if ($currentBrandIconPath -cne $candidateBrandIconPath) {
+                            $brandIconPathChanged = $true
+                            $incomingBrandIconPath = $candidateBrandIconPath
+                        }
+                    }
+                    elseif ($Config.PSObject.Properties['brandIconPath']) {
+                        $brandIconPathChanged = $true
+                        $incomingBrandIconPath = ''
+                    }
+                }
             }
         }
 
         if (-not $domainsChanged -and -not $appControlChanged -and -not $vmInternetChanged -and
-            -not $requestTokenChanged -and -not $brandNameChanged) {
+            -not $requestTokenChanged -and -not $brandNameChanged -and -not $brandIconPathChanged) {
             return [pscustomobject]@{ Config = $Config; DecommissionCommandId = $decommissionCommandId }
         }
 
@@ -563,6 +600,18 @@ function Sync-OpenPathMachineClientConfig {
             }
         }
 
+        if ($brandIconPathChanged) {
+            if (-not $incomingBrandIconPath) {
+                $Config.PSObject.Properties.Remove('brandIconPath')
+            }
+            elseif ($Config.PSObject.Properties['brandIconPath']) {
+                $Config.brandIconPath = $incomingBrandIconPath
+            }
+            else {
+                $Config | Add-Member -MemberType NoteProperty -Name 'brandIconPath' -Value $incomingBrandIconPath -Force
+            }
+        }
+
         Set-OpenPathConfig -Config $Config | Out-Null
         if ($vmInternetChanged) {
             $summary = if ($null -eq $incomingVmInternet) { 'removed' } else { "blocked=$($incomingVmInternet.blocked) allowedUntil=$($incomingVmInternet.allowedUntil)" }
@@ -575,6 +624,10 @@ function Sync-OpenPathMachineClientConfig {
         if ($brandNameChanged) {
             $change = if ($incomingBrandName) { 'updated' } else { 'removed' }
             Write-OpenPathLog "Machine client config synchronized: brandName $change"
+        }
+        if ($brandIconPathChanged) {
+            $change = if ($incomingBrandIconPath) { 'updated' } else { 'removed' }
+            Write-OpenPathLog "Machine client config synchronized: brandIconPath $change"
         }
         if ($domainsChanged) {
             Write-OpenPathLog "Machine client config synchronized: captivePortalDomains=$(@($incomingDomains).Count)"
@@ -1307,11 +1360,19 @@ function Invoke-OpenPathTrayPostCycleEnsure {
         return $false
     }
     $brandName = Get-OpenPathBrandName -Config $savedConfig
+    $brandIconPath = Get-OpenPathBrandIconPath -Config $savedConfig
+    $apiUrl = ''
+    if ($savedConfig -is [System.Collections.IDictionary]) {
+        if ($savedConfig.Contains('apiUrl')) { $apiUrl = ([string]$savedConfig['apiUrl']).Trim().TrimEnd('/') }
+    }
+    elseif ($savedConfig.PSObject.Properties['apiUrl'] -and $null -ne $savedConfig.apiUrl) {
+        $apiUrl = ([string]$savedConfig.apiUrl).Trim().TrimEnd('/')
+    }
 
     $ensureStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     try {
-        if ($EnsureInvoker) { & $EnsureInvoker $brandName | Out-Null }
-        else { Invoke-OpenPathTrayEnsure -OpenPathRoot (Resolve-OpenPathWindowsRoot) -CompilerPath '' -BrandName $brandName | Out-Null }
+        if ($EnsureInvoker) { & $EnsureInvoker $brandName $brandIconPath | Out-Null }
+        else { Invoke-OpenPathTrayEnsure -OpenPathRoot (Resolve-OpenPathWindowsRoot) -CompilerPath '' -BrandName $brandName -BrandIconPath $brandIconPath -ApiUrl $apiUrl | Out-Null }
     }
     catch {
         Write-OpenPathLog "OpenPath tray ensure after the update cycle failed: $_" -Level WARN

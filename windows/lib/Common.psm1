@@ -49,6 +49,8 @@ Export-ModuleMember -Function @(
     'Get-OpenPathConfigValue',
     'ConvertTo-OpenPathBrandName',
     'Get-OpenPathBrandName',
+    'ConvertTo-OpenPathBrandIconPath',
+    'Get-OpenPathBrandIconPath',
     'ConvertTo-OpenPathNormalizedConfig',
     'Test-OpenPathConfig',
     'ConvertTo-OpenPathRedactedValue',

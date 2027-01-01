@@ -79,6 +79,80 @@ namespace OpenPathTray
             return text;
         }
 
+        private static readonly object WindowIconLock = new object();
+        private static Icon _windowIcon = null;
+        private static bool _windowIconLoaded = false;
+
+        private static Stream ReadIconResource()
+        {
+            try
+            {
+                Assembly assembly = Assembly.GetExecutingAssembly();
+                using (Stream stream = assembly.GetManifestResourceStream("brand.ico"))
+                {
+                    if (stream == null) { return null; }
+                    MemoryStream copy = new MemoryStream();
+                    byte[] buffer = new byte[8192];
+                    int read;
+                    while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        copy.Write(buffer, 0, read);
+                    }
+                    copy.Position = 0;
+                    return copy;
+                }
+            }
+            catch { return null; }
+        }
+
+        internal static Icon CreateIcon(Size size)
+        {
+            try
+            {
+                using (Stream stream = ReadIconResource())
+                {
+                    if (stream == null) { return null; }
+                    return new Icon(stream, size);
+                }
+            }
+            catch { return null; }
+        }
+
+        internal static Icon WindowIcon
+        {
+            get
+            {
+                lock (WindowIconLock)
+                {
+                    if (!_windowIconLoaded)
+                    {
+                        _windowIconLoaded = true;
+                        try
+                        {
+                            using (Stream stream = ReadIconResource())
+                            {
+                                if (stream != null) { _windowIcon = new Icon(stream); }
+                            }
+                        }
+                        catch { _windowIcon = null; }
+                    }
+                    return _windowIcon;
+                }
+            }
+        }
+
+        internal static bool HasIconResource()
+        {
+            try
+            {
+                using (Stream stream = ReadIconResource())
+                {
+                    return stream != null;
+                }
+            }
+            catch { return false; }
+        }
+
         internal static bool MatchesAssemblyTitle()
         {
             string expected = "OpenPath";
@@ -1663,6 +1737,16 @@ namespace OpenPathTray
             int minutes = totalSeconds / 60;
             int seconds = totalSeconds % 60;
             return minutes.ToString("00", CultureInfo.InvariantCulture) + ":" + seconds.ToString("00", CultureInfo.InvariantCulture);
+        }
+
+        public static string FormatCountdownWindowTitle(string countdown, bool spanish)
+        {
+            string title = Text("countdown-title", spanish);
+            if (!string.IsNullOrEmpty(countdown))
+            {
+                return countdown + " - " + title + " - " + Brand.Name;
+            }
+            return title + " - " + Brand.Name;
         }
 
         public static CountdownLayout ComputeCountdownLayout(int headerHeight, int contentHeight, int usableHeight, int frameHeight)
@@ -4979,6 +5063,7 @@ namespace OpenPathTray
         {
             _spanish = spanish;
             Text = Brand.Name;
+            if (Brand.WindowIcon != null) { Icon = Brand.WindowIcon; }
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -5515,7 +5600,8 @@ namespace OpenPathTray
             _spanish = spanish;
             _usableHeight = usableHeight > 0 ? usableHeight : 768;
             _openApp = openApp;
-            Text = TrayLogic.Text("countdown-title", spanish);
+            Text = TrayLogic.FormatCountdownWindowTitle("", spanish);
+            if (Brand.WindowIcon != null) { Icon = Brand.WindowIcon; }
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = true;
@@ -5806,7 +5892,7 @@ namespace OpenPathTray
         {
             if (_rows == null || _rows.Count == 0)
             {
-                Text = TrayLogic.Text("countdown-title", _spanish);
+                Text = TrayLogic.FormatCountdownWindowTitle("", _spanish);
                 return;
             }
             DateTime nearest = DateTime.MaxValue;
@@ -5816,7 +5902,7 @@ namespace OpenPathTray
             }
             TimeSpan nearestRemaining = nearest > now ? nearest - now : TimeSpan.Zero;
             string countdown = TrayLogic.FormatCountdown(nearestRemaining);
-            Text = countdown + " - " + TrayLogic.Text("countdown-title", _spanish);
+            Text = TrayLogic.FormatCountdownWindowTitle(countdown, _spanish);
             for (int i = 0; i < _rowViews.Count; i++)
             {
                 RowView view = _rowViews[i];
@@ -5914,6 +6000,7 @@ namespace OpenPathTray
             }
             try
             {
+                if (!TestBrandIcon(spanish, usableHeight)) { return false; }
                 if (!TestRequestWindow(spanish, longNameLength, noteLength, states)) { return false; }
                 if (!TestCountdownWindow(spanish, usableHeight, counts)) { return false; }
                 if (!TestCountdownLayoutRefresh(spanish, usableHeight)) { return false; }
@@ -5923,6 +6010,54 @@ namespace OpenPathTray
             catch (Exception ex)
             {
                 return Fail(spanish, "general", "window", "exception " + ex.GetType().Name);
+            }
+        }
+
+        private static bool TestBrandIcon(bool spanish, int usableHeight)
+        {
+            bool hasResource = Brand.HasIconResource();
+            Icon icon16 = null;
+            Icon icon32 = null;
+            RequestWindow requestWindow = null;
+            CountdownWindow countdownWindow = null;
+            try
+            {
+                icon16 = Brand.CreateIcon(new Size(16, 16));
+                icon32 = Brand.CreateIcon(new Size(32, 32));
+                Icon shared = Brand.WindowIcon;
+                if (hasResource)
+                {
+                    if (icon16 == null) { return Fail(spanish, "brand-icon", "icon16", "CreateIcon(16) returned null"); }
+                    if (icon32 == null) { return Fail(spanish, "brand-icon", "icon32", "CreateIcon(32) returned null"); }
+                    if (shared == null) { return Fail(spanish, "brand-icon", "window-icon", "WindowIcon returned null"); }
+                }
+                else
+                {
+                    if (icon16 != null) { return Fail(spanish, "brand-icon", "icon16", "CreateIcon(16) must be null without a resource"); }
+                    if (icon32 != null) { return Fail(spanish, "brand-icon", "icon32", "CreateIcon(32) must be null without a resource"); }
+                    if (shared != null) { return Fail(spanish, "brand-icon", "window-icon", "WindowIcon must be null without a resource"); }
+                }
+                requestWindow = new RequestWindow(spanish);
+                countdownWindow = new CountdownWindow(spanish, usableHeight, delegate(AppTarget target) { });
+                if (hasResource)
+                {
+                    if (!object.ReferenceEquals(requestWindow.Icon, shared))
+                    {
+                        return Fail(spanish, "brand-icon", "request-window", "window icon must equal Brand.WindowIcon");
+                    }
+                    if (!object.ReferenceEquals(countdownWindow.Icon, shared))
+                    {
+                        return Fail(spanish, "brand-icon", "countdown-window", "window icon must equal Brand.WindowIcon");
+                    }
+                }
+                return true;
+            }
+            finally
+            {
+                if (icon16 != null) { icon16.Dispose(); }
+                if (icon32 != null) { icon32.Dispose(); }
+                if (requestWindow != null) { requestWindow.Dispose(); }
+                if (countdownWindow != null) { countdownWindow.Dispose(); }
             }
         }
 
@@ -6435,7 +6570,7 @@ namespace OpenPathTray
             }
             if (rows.Count > 0)
             {
-                string expectedTitle = TrayLogic.FormatCountdown(nearest > now ? nearest - now : TimeSpan.Zero) + " - " + TrayLogic.Text("countdown-title", spanish);
+                string expectedTitle = TrayLogic.FormatCountdownWindowTitle(TrayLogic.FormatCountdown(nearest > now ? nearest - now : TimeSpan.Zero), spanish);
                 if (!string.Equals(window.Text, expectedTitle, StringComparison.Ordinal))
                 {
                     return Fail(spanish, state, "window", "expected title '" + expectedTitle + "' got '" + window.Text + "'");
@@ -6695,7 +6830,8 @@ namespace OpenPathTray
 
             _menu = new ContextMenuStrip();
             _notifyIcon = new NotifyIcon();
-            _notifyIcon.Icon = SystemIcons.Application;
+            _notifyIcon.Icon = Brand.CreateIcon(SystemInformation.SmallIconSize);
+            if (_notifyIcon.Icon == null) { _notifyIcon.Icon = SystemIcons.Application; }
             _notifyIcon.Text = Brand.Name;
             _notifyIcon.ContextMenuStrip = _menu;
             bool active = _state != null && _state.FeatureAvailable;

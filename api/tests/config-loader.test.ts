@@ -109,11 +109,43 @@ void describe('config loader', () => {
     );
   });
 
-  void test('leaves the brand unset unless BRAND_NAME and BRAND_LOGO_URL are configured', () => {
-    for (const env of [{}, { BRAND_NAME: '  ', BRAND_LOGO_URL: '' }]) {
+  void test('leaves the brand unset unless BRAND_NAME, BRAND_LOGO_URL and BRAND_ICON_PATH are configured', () => {
+    for (const env of [
+      {},
+      { BRAND_NAME: '  ', BRAND_LOGO_URL: '', BRAND_ICON_PATH: '' },
+      { BRAND_ICON_PATH: '   ' },
+    ]) {
       const config = loadConfig({ NODE_ENV: 'test', ...env });
       assert.equal(config.brandName, null);
       assert.equal(config.brandLogoUrl, null);
+      assert.equal(config.brandIconPath, null);
+    }
+  });
+
+  void test('accepts a root-relative brand icon path with surrounding spaces', () => {
+    const config = loadConfig({
+      NODE_ENV: 'test',
+      BRAND_ICON_PATH: ' /brand/example.ico ',
+    });
+    assert.equal(config.brandIconPath, '/brand/example.ico');
+  });
+
+  void test('rejects brand icon paths that are not safe root-relative paths', () => {
+    for (const icon of [
+      '/',
+      'https://x/y.ico',
+      '//x/y.ico',
+      '/\\x',
+      'brand.ico',
+      '/a b.ico',
+      `/brand/${'a'.repeat(300)}.ico`,
+      '/brand/\u0001.ico',
+    ]) {
+      assert.throws(
+        () => loadConfig({ NODE_ENV: 'test', BRAND_ICON_PATH: icon }),
+        /^Error: BRAND_ICON_PATH must be/,
+        icon
+      );
     }
   });
 

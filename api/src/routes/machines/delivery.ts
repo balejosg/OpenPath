@@ -508,7 +508,7 @@ export function registerMachineDeliveryRoutes(app: Express, deps: MachineRouteDe
             captivePortalDomains: result.data.captivePortalDomains,
             appControl: result.data.appControl,
             vmInternet: result.data.vmInternet,
-            branding: { name: config.brandName },
+            branding: { name: config.brandName, iconPath: config.brandIconPath },
             ...(result.data.decommission && { decommission: result.data.decommission }),
             ...(result.data.requestToken && { requestToken: result.data.requestToken }),
           })

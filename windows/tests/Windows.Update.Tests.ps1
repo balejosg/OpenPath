@@ -8032,6 +8032,128 @@ Describe "Machine client config branding" {
             $script:brandWrites | Should -Be 0
         }
     }
+
+    It "stores, updates with a case-sensitive comparison and removes branding.iconPath without touching brandName" {
+        InModuleScope Update.Runtime {
+            $script:brandReply = [pscustomobject]@{
+                success = $true
+                captivePortalDomains = @()
+                branding = [pscustomobject]@{ name = 'Example School'; iconPath = ' /brand/example.ico ' }
+            }
+
+            $first = Sync-OpenPathMachineClientConfig -Config (New-BrandTestConfig)
+            $first.Config.brandName | Should -BeExactly 'Example School'
+            $first.Config.brandIconPath | Should -BeExactly '/brand/example.ico'
+            $script:brandWrites | Should -Be 1
+            $saved = $script:brandSaved[-1] | ConvertFrom-Json
+            $saved.brandName | Should -BeExactly 'Example School'
+            $saved.brandIconPath | Should -BeExactly '/brand/example.ico'
+            ($script:brandLogs -join "`n") | Should -Match 'Machine client config synchronized: brandIconPath updated'
+
+            $second = Sync-OpenPathMachineClientConfig -Config $first.Config
+            $script:brandWrites | Should -Be 1
+
+            $script:brandReply.branding.iconPath = '/Brand/Example.ico'
+            $third = Sync-OpenPathMachineClientConfig -Config $second.Config
+            $third.Config.brandIconPath | Should -BeExactly '/Brand/Example.ico'
+            $third.Config.brandName | Should -BeExactly 'Example School'
+            $script:brandWrites | Should -Be 2
+
+            $script:brandReply.branding.iconPath = $null
+            $fourth = Sync-OpenPathMachineClientConfig -Config $third.Config
+            $fourth.Config.PSObject.Properties['brandIconPath'] | Should -BeNullOrEmpty
+            $fourth.Config.brandName | Should -BeExactly 'Example School'
+            $script:brandWrites | Should -Be 3
+            ($script:brandLogs -join "`n") | Should -Match 'Machine client config synchronized: brandIconPath removed'
+        }
+    }
+
+    It "removes brandIconPath when a successful response carries a null, empty or invalid iconPath" {
+        InModuleScope Update.Runtime {
+            $replies = @(
+                '{"success":true,"captivePortalDomains":[],"branding":{"iconPath":null}}',
+                '{"success":true,"captivePortalDomains":[],"branding":{"iconPath":""}}',
+                '{"success":true,"captivePortalDomains":[],"branding":{"iconPath":"   "}}',
+                '{"success":true,"captivePortalDomains":[],"branding":{"iconPath":12345}}',
+                '{"success":true,"captivePortalDomains":[],"branding":{"iconPath":["/brand/a.ico"]}}',
+                '{"success":true,"captivePortalDomains":[],"branding":{"iconPath":"/"}}',
+                '{"success":true,"captivePortalDomains":[],"branding":{"iconPath":"https://x/y.ico"}}',
+                '{"success":true,"captivePortalDomains":[],"branding":{"iconPath":"//x/y.ico"}}',
+                '{"success":true,"captivePortalDomains":[],"branding":{"iconPath":"brand.ico"}}',
+                '{"success":true,"captivePortalDomains":[],"branding":{"iconPath":"/a b.ico"}}',
+                '{"success":true,"captivePortalDomains":[],"branding":{"iconPath":"/brand/\\x.ico"}}'
+            )
+            foreach ($reply in $replies) {
+                $script:brandWrites = 0
+                $script:brandSaved = @()
+                $script:brandLogs = @()
+                $script:brandReply = $reply | ConvertFrom-Json
+
+                $result = Sync-OpenPathMachineClientConfig -Config (New-BrandTestConfig -Extra @{
+                        brandName     = 'Example School'
+                        brandIconPath = '/brand/example.ico'
+                    })
+
+                $result.Config.PSObject.Properties['brandIconPath'] | Should -BeNullOrEmpty
+                $result.Config.brandName | Should -BeExactly 'Example School'
+                $script:brandWrites | Should -Be 1
+                ($script:brandSaved[-1] | ConvertFrom-Json).PSObject.Properties['brandIconPath'] | Should -BeNullOrEmpty
+                ($script:brandLogs -join "`n") | Should -Match 'Machine client config synchronized: brandIconPath removed'
+            }
+        }
+    }
+
+    It "cleans valid brand icon paths and rejects the root slash and non-text values" {
+        InModuleScope Update.Runtime {
+            ConvertTo-OpenPathBrandIconPath -Path ' /brand/example.ico ' | Should -BeExactly '/brand/example.ico'
+            ConvertTo-OpenPathBrandIconPath -Path '/' | Should -BeExactly ''
+            ConvertTo-OpenPathBrandIconPath -Path 'https://x/y.ico' | Should -BeExactly ''
+            ConvertTo-OpenPathBrandIconPath -Path 12345 | Should -BeExactly ''
+        }
+    }
+
+    It "keeps the stored brand and icon path on <Case>" -ForEach @(
+        @{ Case = 'missing branding'; Reply = '{"success":true,"captivePortalDomains":[]}' }
+        @{ Case = 'a null branding'; Reply = '{"success":true,"captivePortalDomains":[],"branding":null}' }
+        @{ Case = 'a textual branding'; Reply = '{"success":true,"captivePortalDomains":[],"branding":"Example School"}' }
+        @{ Case = 'a numeric branding'; Reply = '{"success":true,"captivePortalDomains":[],"branding":42}' }
+        @{ Case = 'an array branding'; Reply = '{"success":true,"captivePortalDomains":[],"branding":[{"name":"Other","iconPath":"/brand/other.ico"}]}' }
+        @{ Case = 'an object without name or iconPath'; Reply = '{"success":true,"captivePortalDomains":[],"branding":{"title":"Other"}}' }
+        @{ Case = 'success false'; Reply = '{"success":false,"captivePortalDomains":[],"branding":{"name":"Other","iconPath":"/brand/other.ico"}}' }
+        @{ Case = 'success as text'; Reply = '{"success":"true","captivePortalDomains":[],"branding":{"name":"Other","iconPath":"/brand/other.ico"}}' }
+        @{ Case = 'success missing'; Reply = '{"captivePortalDomains":[],"branding":{"name":"Other","iconPath":"/brand/other.ico"}}' }
+        @{ Case = 'a portal page'; Reply = '<html><body>Sign in</body></html>' }
+    ) {
+        InModuleScope Update.Runtime -Parameters @{ Reply = $Reply } {
+            param($Reply)
+            if ($Reply -like '<*') { $script:brandReply = $Reply }
+            else { $script:brandReply = $Reply | ConvertFrom-Json }
+
+            $result = Sync-OpenPathMachineClientConfig -Config (New-BrandTestConfig -Extra @{
+                    brandName     = 'Example School'
+                    brandIconPath = '/brand/example.ico'
+                })
+
+            $result.Config.brandName | Should -BeExactly 'Example School'
+            $result.Config.brandIconPath | Should -BeExactly '/brand/example.ico'
+            $script:brandWrites | Should -Be 0
+        }
+    }
+
+    It "stores iconPath even when the response has no brand name" {
+        InModuleScope Update.Runtime {
+            $script:brandReply = [pscustomobject]@{
+                success = $true
+                captivePortalDomains = @()
+                branding = [pscustomobject]@{ iconPath = '/brand/only-icon.ico' }
+            }
+
+            $result = Sync-OpenPathMachineClientConfig -Config (New-BrandTestConfig)
+
+            $result.Config.PSObject.Properties['brandName'] | Should -BeNullOrEmpty
+            $result.Config.brandIconPath | Should -BeExactly '/brand/only-icon.ico'
+        }
+    }
 }
 
 Describe "Post-cycle tray ensure" {
@@ -8065,6 +8187,33 @@ Describe "Post-cycle tray ensure" {
             $ran | Should -BeTrue
             $script:trayCalls | Should -Be 1
             $script:trayReceivedBrand | Should -BeExactly 'Example School'
+        }
+    }
+
+    It "passes the saved brand icon path to the ensure seam with the saved brand name" {
+        InModuleScope Update.Runtime {
+            $script:trayCalls = 0
+            $script:trayReceivedBrand = $null
+            $script:trayReceivedIcon = $null
+            $script:trayConfigValue = [pscustomobject]@{
+                brandName     = 'Example School'
+                brandIconPath = '/brand/example.ico'
+                apiUrl        = 'https://api.example.test'
+            }
+            function script:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') }
+            function script:Get-OpenPathConfig { return $script:trayConfigValue }
+            $ensureInvoker = {
+                param($BrandName, $BrandIconPath)
+                $script:trayCalls++
+                $script:trayReceivedBrand = [string]$BrandName
+                $script:trayReceivedIcon = [string]$BrandIconPath
+            }
+
+            Invoke-OpenPathTrayPostCycleEnsure -TriggerSource 'Update' -Config $null -EnsureInvoker $ensureInvoker | Out-Null
+
+            $script:trayCalls | Should -Be 1
+            $script:trayReceivedBrand | Should -BeExactly 'Example School'
+            $script:trayReceivedIcon | Should -BeExactly '/brand/example.ico'
         }
     }
 

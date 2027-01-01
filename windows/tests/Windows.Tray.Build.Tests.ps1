@@ -5,6 +5,80 @@
         $script:RepoRoot = (Resolve-Path (Join-Path $script:WindowsRoot "..")).Path
         . (Join-Path $script:InternalPath "NativeHost.Build.ps1")
         . (Join-Path $script:InternalPath "Tray.Build.ps1")
+
+        function script:New-TestIcoBytes {
+            param(
+                [int[]]$Sizes = @(16),
+                [ValidateSet('bmp', 'png')][string]$Kind = 'bmp'
+            )
+            if ($Kind -eq 'png') {
+                $payload = [byte[]]@(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0)
+            }
+            else {
+                $payload = [byte[]]@(0x28, 0, 0, 0, 0, 0, 0, 0)
+            }
+            $count = $Sizes.Count
+            $bytes = [System.Collections.Generic.List[byte]]::new()
+            $bytes.AddRange([byte[]]@(0, 0, 1, 0, [byte]($count % 256), [byte]([math]::Floor($count / 256))))
+            $offset = 6 + (16 * $count)
+            foreach ($size in $Sizes) {
+                $dimension = if ($size -ge 256) { 0 } else { [byte]$size }
+                $bytes.AddRange([byte[]]@($dimension, $dimension, 0, 0, 1, 0, 32, 0))
+                $bytes.AddRange([BitConverter]::GetBytes([int]$payload.Length))
+                $bytes.AddRange([BitConverter]::GetBytes([int]$offset))
+                $offset += $payload.Length
+            }
+            foreach ($size in $Sizes) {
+                $bytes.AddRange($payload)
+            }
+            return ,$bytes.ToArray()
+        }
+
+        function script:New-TestRealIcoBytes {
+            param(
+                [int]$Size = 32,
+                [byte]$Red = 220,
+                [byte]$Green = 20,
+                [byte]$Blue = 60
+            )
+            $maskRowBytes = [int]([math]::Ceiling($Size / 32.0) * 4)
+            $pixels = New-Object byte[] ($Size * $Size * 4)
+            $offset = 0
+            for ($y = 0; $y -lt $Size; $y++) {
+                for ($x = 0; $x -lt $Size; $x++) {
+                    $pixels[$offset] = $Blue
+                    $pixels[$offset + 1] = $Green
+                    $pixels[$offset + 2] = $Red
+                    $pixels[$offset + 3] = 255
+                    $offset += 4
+                }
+            }
+            $mask = New-Object byte[] ($maskRowBytes * $Size)
+            $header = [System.Collections.Generic.List[byte]]::new()
+            $header.AddRange([BitConverter]::GetBytes([int]40))
+            $header.AddRange([BitConverter]::GetBytes([int]$Size))
+            $header.AddRange([BitConverter]::GetBytes([int]($Size * 2)))
+            $header.AddRange([BitConverter]::GetBytes([int16]1))
+            $header.AddRange([BitConverter]::GetBytes([int16]32))
+            $header.AddRange([BitConverter]::GetBytes([int]0))
+            $header.AddRange([BitConverter]::GetBytes([int]($pixels.Length + $mask.Length)))
+            $header.AddRange([BitConverter]::GetBytes([int]0))
+            $header.AddRange([BitConverter]::GetBytes([int]0))
+            $header.AddRange([BitConverter]::GetBytes([int]0))
+            $header.AddRange([BitConverter]::GetBytes([int]0))
+            $image = [System.Collections.Generic.List[byte]]::new()
+            $image.AddRange($header.ToArray())
+            $image.AddRange($pixels)
+            $image.AddRange($mask)
+            $payload = $image.ToArray()
+            $bytes = [System.Collections.Generic.List[byte]]::new()
+            $bytes.AddRange([byte[]]@(0, 0, 1, 0, 1, 0))
+            $bytes.AddRange([byte[]]@([byte]$Size, [byte]$Size, 0, 0, 1, 0, 32, 0))
+            $bytes.AddRange([BitConverter]::GetBytes([int]$payload.Length))
+            $bytes.AddRange([BitConverter]::GetBytes([int](6 + 16)))
+            $bytes.AddRange($payload)
+            return ,$bytes.ToArray()
+        }
     }
 
     BeforeEach {
@@ -544,6 +618,384 @@ Import-Module '$($runtimePath -replace "'", "''")' -Force
         @($output)[-1] | Should -Be 'ok'
     }
 
+    Describe "Brand icon file validation" {
+        It "accepts a minimal ICO with BMP and PNG payloads" {
+            $bmpPath = Join-Path $script:Root "bmp.ico"
+            $pngPath = Join-Path $script:Root "png.ico"
+            [System.IO.File]::WriteAllBytes($bmpPath, (New-TestIcoBytes -Sizes @(16, 32) -Kind bmp))
+            [System.IO.File]::WriteAllBytes($pngPath, (New-TestIcoBytes -Sizes @(256) -Kind png))
+
+            Test-OpenPathTrayIconFile -Path $bmpPath | Should -BeTrue
+            Test-OpenPathTrayIconFile -Path $pngPath | Should -BeTrue
+        }
+
+        It "rejects HTML, truncated files, offsets outside the file, zero images and files over 512 KB" {
+            $valid = New-TestIcoBytes -Sizes @(16) -Kind bmp
+            $htmlPath = Join-Path $script:Root "page.ico"
+            [System.IO.File]::WriteAllText($htmlPath, "<html><body>Sign in to the captive portal</body></html>")
+            $truncatedPath = Join-Path $script:Root "truncated.ico"
+            [System.IO.File]::WriteAllBytes($truncatedPath, [byte[]]$valid[0..10])
+            $outsideOffset = [byte[]]$valid.Clone()
+            $outsideOffset[18] = 0xFF
+            $outsideOffset[19] = 0x7F
+            $outsidePath = Join-Path $script:Root "outside.ico"
+            [System.IO.File]::WriteAllBytes($outsidePath, $outsideOffset)
+            $zeroPath = Join-Path $script:Root "zero.ico"
+            $zero = [byte[]]$valid.Clone()
+            $zero[4] = 0
+            $zero[5] = 0
+            [System.IO.File]::WriteAllBytes($zeroPath, $zero)
+            $largePath = Join-Path $script:Root "large.ico"
+            $large = New-Object byte[] 524289
+            [System.IO.File]::WriteAllBytes($largePath, $large)
+
+            Test-OpenPathTrayIconFile -Path $htmlPath | Should -BeFalse
+            Test-OpenPathTrayIconFile -Path $truncatedPath | Should -BeFalse
+            Test-OpenPathTrayIconFile -Path $outsidePath | Should -BeFalse
+            Test-OpenPathTrayIconFile -Path $zeroPath | Should -BeFalse
+            Test-OpenPathTrayIconFile -Path $largePath | Should -BeFalse
+            Test-OpenPathTrayIconFile -Path (Join-Path $script:Root "missing.ico") | Should -BeFalse
+        }
+    }
+
+    Describe "Brand icon synchronization" {
+        It "downloads the first icon from the API origin without passing any token" {
+            $script:IconPayload = New-TestIcoBytes -Sizes @(16, 32) -Kind bmp
+            $script:DownloadCalls = 0
+            $script:DownloadArgs = @()
+            $script:DownloadExtraCount = -1
+            $downloader = {
+                param($Uri, $OutFile)
+                $script:DownloadCalls++
+                $script:DownloadArgs = @([string]$Uri, [string]$OutFile)
+                $script:DownloadExtraCount = @($args).Count
+                [System.IO.File]::WriteAllBytes($OutFile, $script:IconPayload)
+            }
+            $now = [datetime]::new(2027, 1, 2, 3, 4, 5, [DateTimeKind]::Utc)
+
+            $result = Sync-OpenPathTrayBrandIcon -OpenPathRoot $script:Root -ApiUrl 'https://api.example.test:8443/some/base' -BrandIconPath '/brand/example.ico' -Downloader $downloader -NowUtc $now
+
+            $trayRoot = Join-Path $script:Root "tray"
+            $iconPath = Join-Path $trayRoot "brand-icon.ico"
+            $result | Should -Be $iconPath
+            Test-Path -LiteralPath $iconPath -PathType Leaf | Should -BeTrue
+            $script:DownloadCalls | Should -Be 1
+            $script:DownloadArgs[0] | Should -Be 'https://api.example.test:8443/brand/example.ico'
+            $script:DownloadExtraCount | Should -Be 0
+            $statePath = Join-Path $trayRoot "brand-icon.json"
+            $bytes = [System.IO.File]::ReadAllBytes($statePath)
+            if ($bytes.Length -ge 3) {
+                (($bytes[0] -eq 0xEF) -and ($bytes[1] -eq 0xBB) -and ($bytes[2] -eq 0xBF)) | Should -BeFalse
+            }
+            $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $state.path | Should -Be '/brand/example.ico'
+            $state.sha256 | Should -Be (Get-OpenPathTrayFileSha256 -Path $iconPath)
+            $state.checkedAtUtc | Should -Not -BeNullOrEmpty
+            $state.attemptedAtUtc | Should -Not -BeNullOrEmpty
+        }
+
+        It "reuses the icon for 24 hours, redownloads after that and repeats immediately when the path changes" {
+            $script:IconPayload = New-TestIcoBytes -Sizes @(16) -Kind bmp
+            $script:DownloadCalls = 0
+            $downloader = {
+                param($Uri, $OutFile)
+                $script:DownloadCalls++
+                [System.IO.File]::WriteAllBytes($OutFile, $script:IconPayload)
+            }
+            $now = [datetime]::new(2027, 1, 2, 3, 4, 5, [DateTimeKind]::Utc)
+            $common = @{ OpenPathRoot = $script:Root; ApiUrl = 'https://api.example.test'; Downloader = $downloader }
+
+            $first = Sync-OpenPathTrayBrandIcon -BrandIconPath '/brand/a.ico' -NowUtc $now @common
+            $second = Sync-OpenPathTrayBrandIcon -BrandIconPath '/brand/a.ico' -NowUtc $now.AddHours(23) @common
+            $script:DownloadCalls | Should -Be 1
+            $first | Should -Be $second
+
+            $third = Sync-OpenPathTrayBrandIcon -BrandIconPath '/brand/a.ico' -NowUtc $now.AddHours(25) @common
+            $script:DownloadCalls | Should -Be 2
+            $third | Should -Be $first
+
+            $fourth = Sync-OpenPathTrayBrandIcon -BrandIconPath '/brand/b.ico' -NowUtc $now.AddHours(25) @common
+            $script:DownloadCalls | Should -Be 3
+            $fourth | Should -Be $first
+            $state = Get-Content -LiteralPath (Join-Path (Join-Path $script:Root "tray") "brand-icon.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+            $state.path | Should -Be '/brand/b.ico'
+        }
+
+        It "keeps the previous good icon after a failure and waits one hour before retrying the same path" {
+            $script:IconPayload = New-TestIcoBytes -Sizes @(16) -Kind bmp
+            $script:DownloadCalls = 0
+            $script:Fail = $false
+            $downloader = {
+                param($Uri, $OutFile)
+                $script:DownloadCalls++
+                if ($script:Fail) { [System.IO.File]::WriteAllText($OutFile, "<html>portal</html>") }
+                else { [System.IO.File]::WriteAllBytes($OutFile, $script:IconPayload) }
+            }
+            $now = [datetime]::new(2027, 1, 2, 3, 4, 5, [DateTimeKind]::Utc)
+            $common = @{ OpenPathRoot = $script:Root; ApiUrl = 'https://api.example.test'; Downloader = $downloader }
+
+            $first = Sync-OpenPathTrayBrandIcon -BrandIconPath '/brand/a.ico' -NowUtc $now @common
+            $first | Should -Not -BeNullOrEmpty
+            $firstHash = Get-OpenPathTrayFileSha256 -Path $first
+
+            $script:Fail = $true
+            $failed = Sync-OpenPathTrayBrandIcon -BrandIconPath '/brand/b.ico' -NowUtc $now.AddMinutes(10) @common
+            $failed | Should -Be $first
+            (Get-OpenPathTrayFileSha256 -Path $first) | Should -Be $firstHash
+            $script:DownloadCalls | Should -Be 2
+
+            $waited = Sync-OpenPathTrayBrandIcon -BrandIconPath '/brand/b.ico' -NowUtc $now.AddMinutes(40) @common
+            $waited | Should -Be $first
+            $script:DownloadCalls | Should -Be 2
+
+            $script:Fail = $false
+            $retried = Sync-OpenPathTrayBrandIcon -BrandIconPath '/brand/b.ico' -NowUtc $now.AddMinutes(75) @common
+            $retried | Should -Be $first
+            $script:DownloadCalls | Should -Be 3
+            $state = Get-Content -LiteralPath (Join-Path (Join-Path $script:Root "tray") "brand-icon.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+            $state.path | Should -Be '/brand/b.ico'
+        }
+
+        It "returns an empty path and retries after a failure when there was no previous icon, and logs a warning without secrets" {
+            $script:DownloadCalls = 0
+            $script:Logs = @()
+            function script:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') $script:Logs += [pscustomobject]@{ Message = [string]$Message; Level = [string]$Level } }
+            $downloader = {
+                param($Uri, $OutFile)
+                $script:DownloadCalls++
+                throw 'network error with token machine-secret-token'
+            }
+            $now = [datetime]::new(2027, 1, 2, 3, 4, 5, [DateTimeKind]::Utc)
+
+            $first = Sync-OpenPathTrayBrandIcon -OpenPathRoot $script:Root -ApiUrl 'https://api.example.test' -BrandIconPath '/brand/a.ico' -Downloader $downloader -NowUtc $now
+            $first | Should -Be ''
+            $script:DownloadCalls | Should -Be 1
+            @($script:Logs | Where-Object { $_.Level -eq 'WARN' }).Count | Should -Be 1
+            ($script:Logs | ForEach-Object { $_.Message }) -join "`n" | Should -Not -Match 'machine-secret-token'
+
+            $second = Sync-OpenPathTrayBrandIcon -OpenPathRoot $script:Root -ApiUrl 'https://api.example.test' -BrandIconPath '/brand/a.ico' -Downloader $downloader -NowUtc $now.AddMinutes(30)
+            $second | Should -Be ''
+            $script:DownloadCalls | Should -Be 1
+            Remove-Item Function:\script:Write-OpenPathLog -ErrorAction SilentlyContinue
+        }
+
+        It "deletes both icon files when the configured path is empty" {
+            $script:IconPayload = New-TestIcoBytes -Sizes @(16) -Kind bmp
+            $downloader = {
+                param($Uri, $OutFile)
+                [System.IO.File]::WriteAllBytes($OutFile, $script:IconPayload)
+            }
+            $now = [datetime]::new(2027, 1, 2, 3, 4, 5, [DateTimeKind]::Utc)
+            $created = Sync-OpenPathTrayBrandIcon -OpenPathRoot $script:Root -ApiUrl 'https://api.example.test' -BrandIconPath '/brand/a.ico' -Downloader $downloader -NowUtc $now
+            $created | Should -Not -BeNullOrEmpty
+            $trayRoot = Join-Path $script:Root "tray"
+
+            $result = Sync-OpenPathTrayBrandIcon -OpenPathRoot $script:Root -ApiUrl 'https://api.example.test' -BrandIconPath '   ' -Downloader $downloader -NowUtc $now
+
+            $result | Should -Be ''
+            Test-Path -LiteralPath (Join-Path $trayRoot "brand-icon.ico") | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path $trayRoot "brand-icon.json") | Should -BeFalse
+        }
+
+        It "redownloads when a stored date is unreadable or in the future and suppresses a rejected icon hash" {
+            $script:IconPayload = New-TestIcoBytes -Sizes @(16) -Kind bmp
+            $script:DownloadCalls = 0
+            $downloader = {
+                param($Uri, $OutFile)
+                $script:DownloadCalls++
+                [System.IO.File]::WriteAllBytes($OutFile, $script:IconPayload)
+            }
+            $now = [datetime]::new(2027, 1, 2, 3, 4, 5, [DateTimeKind]::Utc)
+            $common = @{ OpenPathRoot = $script:Root; ApiUrl = 'https://api.example.test'; Downloader = $downloader }
+            $icon = Sync-OpenPathTrayBrandIcon -BrandIconPath '/brand/a.ico' -NowUtc $now @common
+            $statePath = Join-Path (Join-Path $script:Root "tray") "brand-icon.json"
+
+            $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $state.checkedAtUtc = 'not-a-date'
+            $state | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $statePath -Encoding UTF8
+            Sync-OpenPathTrayBrandIcon -BrandIconPath '/brand/a.ico' -NowUtc $now @common | Should -Be $icon
+            $script:DownloadCalls | Should -Be 2
+
+            $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $state.checkedAtUtc = $now.AddDays(2).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")
+            $state | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $statePath -Encoding UTF8
+            Sync-OpenPathTrayBrandIcon -BrandIconPath '/brand/a.ico' -NowUtc $now @common | Should -Be $icon
+            $script:DownloadCalls | Should -Be 3
+
+            $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $state.rejectedSha256 = Get-OpenPathTrayFileSha256 -Path $icon
+            $state | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $statePath -Encoding UTF8
+            Sync-OpenPathTrayBrandIcon -BrandIconPath '/brand/a.ico' -NowUtc $now @common | Should -Be ''
+        }
+
+        It "rejects an API URL with a non-http scheme without calling the downloader" {
+            $script:DownloadCalls = 0
+            $downloader = { param($Uri, $OutFile) $script:DownloadCalls++ }
+            $now = [datetime]::new(2027, 1, 2, 3, 4, 5, [DateTimeKind]::Utc)
+
+            $result = Sync-OpenPathTrayBrandIcon -OpenPathRoot $script:Root -ApiUrl 'ftp://api.example.test' -BrandIconPath '/brand/a.ico' -Downloader $downloader -NowUtc $now
+
+            $result | Should -Be ''
+            $script:DownloadCalls | Should -Be 0
+        }
+    }
+
+    Describe "Brand icon compilation" {
+        It "adds /win32icon and /resource and changes the hash and executable name with an icon" {
+            $iconPath = Join-Path $script:Root "brand.ico"
+            [System.IO.File]::WriteAllBytes($iconPath, (New-TestIcoBytes -Sizes @(16) -Kind bmp))
+            $script:References = @()
+            $compiler = {
+                param($SourcePath, $OutputPath, $Target, $References)
+                $script:References = @($References)
+                Set-Content -LiteralPath $OutputPath -Value "MZ-fake-tray" -Encoding ASCII
+                [pscustomobject]@{ ExitCode = 0; Output = "" }
+            }
+            $plainRoot = Join-Path $TestDrive ("tray-plain-" + [guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Path $plainRoot -Force | Out-Null
+            $plainSource = Join-Path $plainRoot "OpenPathTray.cs"
+            Copy-Item -LiteralPath $script:Source -Destination $plainSource
+            $plain = Build-OpenPathTrayExecutable -OpenPathRoot $plainRoot -SourcePath $plainSource -CompilerInvoker $compiler
+            $plainHash = $plain.SourceSha256
+
+            $withIcon = Build-OpenPathTrayExecutable -OpenPathRoot $script:Root -SourcePath $script:Source -IconPath $iconPath -CompilerInvoker $compiler
+
+            $iconHash = Get-OpenPathTrayFileSha256 -Path $iconPath
+            $expectedHash = Get-OpenPathTrayTextSha256 -Text ($plainHash + "`n" + $iconHash)
+            $withIcon.Success | Should -BeTrue -Because $withIcon.Error
+            $withIcon.IconRejected | Should -BeFalse
+            $withIcon.SourceSha256 | Should -Be $expectedHash
+            $withIcon.SourceSha256 | Should -Not -Be $plainHash
+            (Split-Path -Leaf $withIcon.ExecutablePath) | Should -Be ("OpenPath-Tray-" + $expectedHash.Substring(0, 8) + ".exe")
+            $script:References | Should -Contain ("/win32icon:" + $iconPath)
+            $script:References | Should -Contain ("/resource:" + $iconPath + ",brand.ico")
+            @($script:References).Count | Should -Be 8
+        }
+
+        It "keeps the icon-free build unchanged with no icon" {
+            $compiler = {
+                param($SourcePath, $OutputPath, $Target, $References)
+                Set-Content -LiteralPath $OutputPath -Value "MZ-fake-tray" -Encoding ASCII
+                [pscustomobject]@{ ExitCode = 0; Output = "" }
+            }
+
+            $result = Build-OpenPathTrayExecutable -OpenPathRoot $script:Root -SourcePath $script:Source -CompilerInvoker $compiler
+
+            $result.Success | Should -BeTrue -Because $result.Error
+            $result.IconRejected | Should -BeFalse
+            $result.SourceSha256 | Should -Be (Get-OpenPathTrayFileSha256 -Path $script:Source)
+        }
+
+        It "falls back to the icon-free tray when compiling with the icon fails" {
+            $iconPath = Join-Path $script:Root "brand.ico"
+            [System.IO.File]::WriteAllBytes($iconPath, (New-TestIcoBytes -Sizes @(16) -Kind bmp))
+            $plainHash = Get-OpenPathTrayFileSha256 -Path $script:Source
+            $script:CompileCalls = 0
+            $compiler = {
+                param($SourcePath, $OutputPath, $Target, $References)
+                $script:CompileCalls++
+                if (@($References) -match '^/win32icon:') {
+                    [pscustomobject]@{ ExitCode = 1; Output = "bad icon" }
+                }
+                else {
+                    Set-Content -LiteralPath $OutputPath -Value "MZ-fake-tray" -Encoding ASCII
+                    [pscustomobject]@{ ExitCode = 0; Output = "" }
+                }
+            }
+
+            $result = Build-OpenPathTrayExecutable -OpenPathRoot $script:Root -SourcePath $script:Source -IconPath $iconPath -CompilerInvoker $compiler
+
+            $result.Success | Should -BeTrue -Because $result.Error
+            $result.IconRejected | Should -BeTrue
+            $result.SourceSha256 | Should -Be $plainHash
+            (Split-Path -Leaf $result.ExecutablePath) | Should -Be ("OpenPath-Tray-" + $plainHash.Substring(0, 8) + ".exe")
+            $script:CompileCalls | Should -Be 2
+        }
+
+        It "reports both compilation failures without blaming the icon" {
+            $iconPath = Join-Path $script:Root "brand.ico"
+            [System.IO.File]::WriteAllBytes($iconPath, (New-TestIcoBytes -Sizes @(16) -Kind bmp))
+            $script:CompileCalls = 0
+            $compiler = {
+                param($SourcePath, $OutputPath, $Target, $References)
+                $script:CompileCalls++
+                [pscustomobject]@{ ExitCode = 1; Output = "compile error" }
+            }
+
+            $result = Build-OpenPathTrayExecutable -OpenPathRoot $script:Root -SourcePath $script:Source -IconPath $iconPath -CompilerInvoker $compiler
+
+            $result.Success | Should -BeFalse
+            $result.IconRejected | Should -BeFalse
+            $script:CompileCalls | Should -Be 2
+        }
+
+        It "does not recompile the icon-free executable when it already exists after an icon rejection" {
+            $iconPath = Join-Path $script:Root "brand.ico"
+            [System.IO.File]::WriteAllBytes($iconPath, (New-TestIcoBytes -Sizes @(16) -Kind bmp))
+            $script:CompileCalls = 0
+            $compiler = {
+                param($SourcePath, $OutputPath, $Target, $References)
+                $script:CompileCalls++
+                if (@($References) -match '^/win32icon:') {
+                    [pscustomobject]@{ ExitCode = 1; Output = "bad icon" }
+                }
+                else {
+                    Set-Content -LiteralPath $OutputPath -Value "MZ-fake-tray" -Encoding ASCII
+                    [pscustomobject]@{ ExitCode = 0; Output = "" }
+                }
+            }
+            $plain = Build-OpenPathTrayExecutable -OpenPathRoot $script:Root -SourcePath $script:Source -CompilerInvoker $compiler
+            $plain.Success | Should -BeTrue
+
+            $result = Build-OpenPathTrayExecutable -OpenPathRoot $script:Root -SourcePath $script:Source -IconPath $iconPath -CompilerInvoker $compiler
+
+            $result.Success | Should -BeTrue -Because $result.Error
+            $result.IconRejected | Should -BeTrue
+            $result.ExecutablePath | Should -Be $plain.ExecutablePath
+            $script:CompileCalls | Should -Be 2
+        }
+
+        It "records a rejected icon hash in Ensure so the next cycle does not compile again" {
+            $script:IconPayload = New-TestIcoBytes -Sizes @(16) -Kind bmp
+            $downloader = {
+                param($Uri, $OutFile)
+                [System.IO.File]::WriteAllBytes($OutFile, $script:IconPayload)
+            }
+            $now = [datetime]::UtcNow
+            $script:CompileCalls = 0
+            $script:EnsureLogs = @()
+            function script:Write-OpenPathLog { param([string]$Message, [string]$Level = 'INFO') $script:EnsureLogs += [pscustomobject]@{ Message = [string]$Message; Level = [string]$Level } }
+            Mock Register-OpenPathTrayAutostart { $true }
+            Mock Invoke-WebRequest { throw 'network access is not expected in this test' }
+            $compiler = {
+                param($SourcePath, $OutputPath, $Target, $References)
+                $script:CompileCalls++
+                if (@($References) -match '^/win32icon:') {
+                    [pscustomobject]@{ ExitCode = 1; Output = "bad icon" }
+                }
+                else {
+                    Set-Content -LiteralPath $OutputPath -Value "MZ-fake-tray" -Encoding ASCII
+                    [pscustomobject]@{ ExitCode = 0; Output = "" }
+                }
+            }
+            $iconPath = Sync-OpenPathTrayBrandIcon -OpenPathRoot $script:Root -ApiUrl 'https://api.example.test' -BrandIconPath '/brand/a.ico' -Downloader $downloader -NowUtc $now
+            $iconPath | Should -Not -BeNullOrEmpty
+
+            $first = Invoke-OpenPathTrayEnsure -OpenPathRoot $script:Root -SourcePath $script:Source -BrandName 'Example School' -BrandIconPath '/brand/a.ico' -ApiUrl 'https://api.example.test' -CompilerInvoker $compiler
+            $second = Invoke-OpenPathTrayEnsure -OpenPathRoot $script:Root -SourcePath $script:Source -BrandName 'Example School' -BrandIconPath '/brand/a.ico' -ApiUrl 'https://api.example.test' -CompilerInvoker $compiler
+
+            $first.Success | Should -BeTrue -Because $first.Error
+            $first.IconRejected | Should -BeTrue
+            $second.Success | Should -BeTrue -Because $second.Error
+            $script:CompileCalls | Should -Be 2
+            Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+            Should -Invoke Register-OpenPathTrayAutostart -Times 2 -Exactly
+            $state = Get-Content -LiteralPath (Join-Path (Join-Path $script:Root "tray") "brand-icon.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+            $state.rejectedSha256 | Should -Be (Get-OpenPathTrayFileSha256 -Path $iconPath)
+            Remove-Item Function:\script:Write-OpenPathLog -ErrorAction SilentlyContinue
+        }
+    }
+
     It "runs the tray self-test fixture on Windows" -Skip:($env:OS -ne 'Windows_NT') {
         $compiler = Get-OpenPathNativeHostCompilerPath
         $compiler | Should -Not -Be ''
@@ -578,5 +1030,40 @@ Import-Module '$($runtimePath -replace "'", "''")' -Force
         [System.IO.File]::WriteAllText($runtimeFixture, ($fixture | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
         $process = Start-Process -FilePath $build.ExecutablePath -ArgumentList @('--self-test', $runtimeFixture) -Wait -PassThru -NoNewWindow
         $process.ExitCode | Should -Be 0
+    }
+    It "compiles the branded tray with a colored icon on Windows and ExtractAssociatedIcon sees that color" -Skip:($env:OS -ne 'Windows_NT') {
+        Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
+        $compiler = Get-OpenPathNativeHostCompilerPath
+        $compiler | Should -Not -Be ''
+        $root = Join-Path $TestDrive ("tray-icon-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        $iconPath = Join-Path $root "test-brand.ico"
+        [System.IO.File]::WriteAllBytes($iconPath, (New-TestRealIcoBytes -Size 32 -Red 220 -Green 20 -Blue 60))
+        $build = Build-OpenPathTrayExecutable -OpenPathRoot $root -SourcePath (Join-Path (Join-Path $script:WindowsRoot "tray") "OpenPathTray.cs") -CompilerPath $compiler -BrandName "Example School" -IconPath $iconPath
+        $build.Success | Should -BeTrue -Because $build.Error
+        $build.IconRejected | Should -BeFalse
+        [System.Diagnostics.FileVersionInfo]::GetVersionInfo($build.ExecutablePath).FileDescription | Should -BeExactly "Example School"
+        $contractPath = Join-Path (Join-Path (Join-Path $script:RepoRoot "shared") "contracts") "app-control-catalog.contract.json"
+        $fixturePath = Join-Path (Join-Path $script:WindowsRoot "tests\fixtures") "tray-self-test.json"
+        $contract = Get-Content -LiteralPath $contractPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $fixture = Get-Content -LiteralPath $fixturePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $fixture.normalizationVectors = @($contract.normalizationVectors)
+        $runtimeFixture = Join-Path $TestDrive ("tray-icon-self-test-" + [guid]::NewGuid().ToString("N") + ".json")
+        [System.IO.File]::WriteAllText($runtimeFixture, ($fixture | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
+        $process = Start-Process -FilePath $build.ExecutablePath -ArgumentList @('--self-test', $runtimeFixture) -Wait -PassThru -NoNewWindow
+        $process.ExitCode | Should -Be 0
+        $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($build.ExecutablePath)
+        $icon | Should -Not -BeNullOrEmpty
+        $bitmap = $icon.ToBitmap()
+        try {
+            $pixel = $bitmap.GetPixel([int]($bitmap.Width / 2), [int]($bitmap.Height / 2))
+            [math]::Abs([int]$pixel.R - 220) | Should -BeLessOrEqual 12
+            [math]::Abs([int]$pixel.G - 20) | Should -BeLessOrEqual 12
+            [math]::Abs([int]$pixel.B - 60) | Should -BeLessOrEqual 12
+        }
+        finally {
+            $bitmap.Dispose()
+            $icon.Dispose()
+        }
     }
 }

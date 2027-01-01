@@ -77,6 +77,33 @@ function parseMachineUnknownTokenMode(value: string | undefined): 'observe' | 'r
   throw new Error('MACHINE_UNKNOWN_TOKEN_MODE must be "observe" or "reject"');
 }
 
+function parseBrandIconPath(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+
+  const isRootRelative = /^\/(?![/\\]).+/.test(trimmed);
+  let hasForbiddenChars = false;
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const character = trimmed.charAt(index);
+    const code = character.charCodeAt(0);
+    if (
+      character === '\\' ||
+      /\s/.test(character) ||
+      code < 0x20 ||
+      (code >= 0x7f && code <= 0x9f)
+    ) {
+      hasForbiddenChars = true;
+      break;
+    }
+  }
+  if (!isRootRelative || hasForbiddenChars || trimmed.length > 300) {
+    throw new Error(
+      'BRAND_ICON_PATH must be a path starting with "/" and at least one character (not "//" or "/\\"), without spaces, control characters or backslashes, and at most 300 characters'
+    );
+  }
+  return trimmed;
+}
+
 function parseBrandLogoUrl(value: string | undefined): string | null {
   const trimmed = value?.trim();
   if (!trimmed) return null;
@@ -134,6 +161,7 @@ export interface LoadedConfig {
   readonly brandName: string | null;
   readonly machineUnknownTokenMode: 'observe' | 'reject';
   readonly brandLogoUrl: string | null;
+  readonly brandIconPath: string | null;
 }
 
 export function loadConfig(
@@ -206,6 +234,7 @@ export function loadConfig(
     scheduleTimeZone: parseScheduleTimeZone(env.SCHEDULE_TIMEZONE),
     brandName: parseBrandName(env.BRAND_NAME),
     brandLogoUrl: parseBrandLogoUrl(env.BRAND_LOGO_URL),
+    brandIconPath: parseBrandIconPath(env.BRAND_ICON_PATH),
     machineUnknownTokenMode: parseMachineUnknownTokenMode(env.MACHINE_UNKNOWN_TOKEN_MODE),
   } as const;
 }
