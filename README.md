@@ -41,6 +41,17 @@ OpenPath puts **the teacher in control** of internet access in their classroom, 
 - **Browser integration**: a Firefox extension shows teachers what is being blocked and lets students request access to sites they need.
 - **Admin dashboard**: a clean web interface where teachers manage their classrooms, approved domains, and schedules.
 
+## Supported Scope
+
+| Area                         | Status        | Notes                                                                       |
+| ---------------------------- | ------------- | --------------------------------------------------------------------------- |
+| Server                       | Supported     | Node.js >= 20 + PostgreSQL                                                  |
+| Linux endpoints              | Supported     | Debian/Ubuntu (`dnsmasq` + firewall + APT updates)                          |
+| Windows endpoints            | Supported     | Local DNS (`openpathd` or Acrylic DNS Proxy) + Windows Firewall + AppLocker |
+| Managed browser flow         | Firefox       | Extension signed via AMO + local native host                                |
+| Phones, tablets, Chromebooks | Not supported | Desktop OS enforcement only                                                 |
+| Screen viewing / recording   | Out of scope  | Intentional design boundary                                                 |
+
 ## Current Limitations
 
 OpenPath is intentionally restrictive while the endpoint and browser-control
@@ -174,6 +185,17 @@ For endpoint agents, see the platform-specific guides:
 
 - **Linux:** [`linux/README.md`](linux/README.md)
 - **Windows:** [`windows/README.md`](windows/README.md)
+
+### Self-hosting overview
+
+The quick start above runs the API and SPA in development mode. For a real school
+deployment, start with:
+
+- Self-hosting prerequisites: [`docs/evaluation/self-hosted-prerequisites.md`](docs/evaluation/self-hosted-prerequisites.md)
+- Deployment topologies: [`docs/evaluation/deployment-shapes.md`](docs/evaluation/deployment-shapes.md)
+- Hardening checklist: [`docs/SECURITY-HARDENING.md`](docs/SECURITY-HARDENING.md)
+- Container setup (API + PostgreSQL): [`api/docker-compose.yml`](api/docker-compose.yml)
+- Tagged releases: [GitHub Releases](https://github.com/balejosg/openpath/releases)
 
 ### Evaluation resources
 
