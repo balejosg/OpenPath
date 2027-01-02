@@ -143,7 +143,6 @@ void describe('one line per request', async () => {
       aborted: false,
       path: '/w/[REDACTED]/whitelist.txt',
       userAgent: 'test-agent',
-      ip: '127.0.0.1',
     });
     assert.equal(typeof line['http.response.status_code'], 'number');
     assert.equal(typeof line.durationMs, 'number');

@@ -6,7 +6,8 @@
  * Provides consistent log format across the application
  */
 
-import { accessSync, constants, mkdirSync } from 'node:fs';
+import { accessSync, constants, lstatSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
+import type { Stats } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -127,8 +128,122 @@ const baseLogger = winston.createLogger({
   ],
 });
 
+const LOG_FOLDER = 'logs';
+const LOG_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const LOG_TOTAL_LIMITS = { combined: 100 * 1024 * 1024, error: 25 * 1024 * 1024 } as const;
+const LOG_FILE_OPTIONS = {
+  error: { level: 'error', maxsize: 5 * 1024 * 1024, maxFiles: 5 },
+  combined: { maxsize: 10 * 1024 * 1024, maxFiles: 10 },
+} as const;
+const LOG_WAIT_RETRY_MS = 10;
+const LOG_WAIT_MAX_ATTEMPTS = 500;
+type LogKind = keyof typeof LOG_TOTAL_LIMITS;
+type FileTransport = winston.transports.FileTransportInstance;
+interface InternalFileTransport extends FileTransport {
+  _rotate?: boolean;
+  _opening?: boolean;
+  _pendingSize?: number;
+  _stream?: { readableLength?: number };
+  _endStream?: (callback?: () => void) => void;
+}
+
+const utcDay = (timestamp = Date.now()): string => new Date(timestamp).toISOString().slice(0, 10);
+const logFilePath = (kind: LogKind, day: string): string =>
+  path.join(LOG_FOLDER, `${kind}-${day}.log`);
+const dayStart = (day: string): number => Date.parse(`${day}T00:00:00.000Z`);
+
+function removeLogFile(filePath: string): boolean {
+  try {
+    unlinkSync(filePath);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT') {
+      baseLogger.warn('Could not delete old log file', { file: filePath, error });
+    }
+    return code === 'ENOENT';
+  }
+}
+
+function cleanupLogFiles(day: string): void {
+  let entries: string[];
+  try {
+    entries = readdirSync(LOG_FOLDER);
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  const current = dayStart(day);
+  const active = new Set([logFilePath('combined', day), logFilePath('error', day)]);
+  const kept: [string, LogKind, number, number][] = [];
+  for (const name of entries) {
+    const dated = /^(combined|error)-(\d{4}-\d{2}-\d{2})(\d*)\.log$/u.exec(name);
+    const legacy = dated ? null : /^(combined|error)\d*\.log$/u.exec(name);
+    if (!dated && !legacy) continue;
+    const file = path.join(LOG_FOLDER, name);
+    let stats: Stats;
+    try {
+      stats = lstatSync(file);
+    } catch {
+      continue;
+    }
+    if (!stats.isFile() || stats.isSymbolicLink()) continue;
+    const dateText = dated?.[2] ?? '';
+    const dayMs = dayStart(dateText);
+    if (dated && (!Number.isFinite(dayMs) || utcDay(dayMs) !== dateText)) continue;
+    const kind = (dated?.[1] ?? legacy?.[1]) as LogKind;
+    const time = dated ? dayMs : stats.mtimeMs;
+    const age = dated ? current - dayMs : now - stats.mtimeMs;
+    if (!active.has(file) && age >= LOG_RETENTION_MS) removeLogFile(file);
+    else kept.push([file, kind, stats.size, time]);
+  }
+  for (const kind of ['combined', 'error'] as const) {
+    const files = kept.filter(([, fileKind]) => fileKind === kind).sort((a, b) => a[3] - b[3]);
+    let total = files.reduce((sum, file) => sum + file[2], 0);
+    for (const file of files) {
+      if (total <= LOG_TOTAL_LIMITS[kind]) break;
+      if (active.has(file[0])) continue;
+      if (removeLogFile(file[0])) total -= file[2];
+    }
+  }
+}
+
 interface FileStreamFactory {
   _createStream: (source: unknown) => NodeJS.EventEmitter;
+}
+
+const closingLogFiles = new Set<FileTransport>();
+let activeTransports: FileTransport[] = [];
+let openDay = '';
+
+function retireLogFile(transport: FileTransport): void {
+  if (!transport.writableFinished && !transport.destroyed) {
+    closingLogFiles.add(transport);
+    const done = (): void => {
+      closingLogFiles.delete(transport);
+    };
+    for (const event of ['finish', 'error', 'close'] as const) transport.once(event, done);
+  }
+  baseLogger.remove(transport);
+}
+
+function deferWhile(
+  waits: Set<NodeJS.Timeout>,
+  stopped: () => boolean,
+  busy: () => boolean,
+  run: () => void,
+  attempt = 0
+): void {
+  if (stopped()) return;
+  if (!busy() || attempt >= LOG_WAIT_MAX_ATTEMPTS) {
+    run();
+    return;
+  }
+  const timer = setTimeout(() => {
+    waits.delete(timer);
+    deferWhile(waits, stopped, busy, run, attempt + 1);
+  }, LOG_WAIT_RETRY_MS);
+  waits.add(timer);
 }
 
 /**
@@ -136,11 +251,33 @@ interface FileStreamFactory {
  * for a folder it cannot create, and hides the errors of the file stream while
  * it holds every later line in memory: drop the file at the first failure.
  */
-function addLogFile(options: winston.transports.FileTransportOptions & { filename: string }): void {
-  let transport: winston.transports.FileTransportInstance | undefined;
+function addLogFile(
+  options: winston.transports.FileTransportOptions & { filename: string }
+): FileTransport | undefined {
+  let transport: FileTransport | undefined;
   let reported = false;
+  let failed = false;
+  let originalClosed = false;
+  let originalClose: (() => void) | undefined;
+  const waits = new Set<NodeJS.Timeout>();
+  const closeOriginal = (): void => {
+    if (originalClosed) return;
+    originalClosed = true;
+    originalClose?.();
+  };
   const fail = (error: unknown): void => {
-    if (transport) baseLogger.remove(transport);
+    if (!failed) {
+      failed = true;
+      for (const timer of waits) clearTimeout(timer);
+      waits.clear();
+      if (transport !== undefined) {
+        closingLogFiles.delete(transport);
+        activeTransports = activeTransports.filter((current) => current !== transport);
+        transport.close = closeOriginal;
+        baseLogger.remove(transport);
+        closeOriginal();
+      }
+    }
     if (reported) return;
     reported = true;
     baseLogger.error('Log file unavailable, logging to the console only', {
@@ -153,10 +290,44 @@ function addLogFile(options: winston.transports.FileTransportOptions & { filenam
     const folder = path.dirname(options.filename);
     mkdirSync(folder, { recursive: true });
     accessSync(folder, constants.W_OK);
-    transport = new winston.transports.File(options);
+    const created = new winston.transports.File(options);
+    transport = created;
+    originalClose = created.close?.bind(created);
+    const internal = created as InternalFileTransport;
+    // The installed File transport drops buffered bytes when it unpipes for rotation.
+    const endStream = internal._endStream?.bind(created);
+    if (endStream !== undefined) {
+      internal._endStream = (callback: () => void = (): void => undefined): void => {
+        deferWhile(
+          waits,
+          () => failed,
+          () => (internal._stream?.readableLength ?? 0) > 0 && !created.destroyed,
+          () => {
+            if (!failed) endStream(callback);
+          }
+        );
+      };
+    }
+    // File.close() cuts its pending stream; wait for rotation and end() lets _final flush it.
+    created.close = (): void => {
+      deferWhile(
+        waits,
+        () => failed,
+        () =>
+          !created.writableEnded &&
+          !created.destroyed &&
+          (internal._rotate === true ||
+            internal._opening === true ||
+            (internal._pendingSize ?? 0) > 0 ||
+            created.writableLength > 0),
+        () => {
+          if (!failed && !created.writableEnded && !created.destroyed) created.end();
+        }
+      );
+    };
   } catch (error) {
     fail(error);
-    return;
+    return undefined;
   }
 
   // The file is opened later, and again at each rotation.
@@ -165,25 +336,34 @@ function addLogFile(options: winston.transports.FileTransportOptions & { filenam
   files._createStream = (source): NodeJS.EventEmitter => createStream(source).on('error', fail);
   baseLogger.add(transport);
   transport.on('error', fail);
+  return transport;
 }
 
-// Add file transport in production. `tailable` keeps the current file name.
+function openLogFiles(day: string): void {
+  const previous = activeTransports;
+  openDay = day;
+  activeTransports = (['error', 'combined'] as const)
+    .map((kind) =>
+      addLogFile({
+        filename: logFilePath(kind, day),
+        ...LOG_FILE_OPTIONS[kind],
+        tailable: true,
+      })
+    )
+    .filter((transport): transport is FileTransport => transport !== undefined);
+  for (const transport of previous) retireLogFile(transport);
+  cleanupLogFiles(day);
+}
+
+// Add file transports in production; look for a new UTC day every minute.
 if (isProduction) {
   // Winston emits the error of a transport on the logger too.
   baseLogger.on('error', () => undefined);
-  addLogFile({
-    filename: 'logs/error.log',
-    level: 'error',
-    maxsize: 5 * 1024 * 1024,
-    maxFiles: 5,
-    tailable: true,
-  });
-  addLogFile({
-    filename: 'logs/combined.log',
-    maxsize: 10 * 1024 * 1024,
-    maxFiles: 10,
-    tailable: true,
-  });
+  openLogFiles(utcDay());
+  setInterval(() => {
+    const day = utcDay();
+    if (day !== openDay) openLogFiles(day);
+  }, 60_000).unref();
 }
 
 // =============================================================================
@@ -269,7 +449,7 @@ function requestMiddleware(req: RequestWithId, res: Response, next: NextFunction
         ? { 'openpath.sse.close_reason': clientGone ? 'client_closed' : 'server_closed' }
         : {}),
       path: requestPath,
-      ip,
+      ...(status >= 400 ? { ip } : {}),
       userAgent: req.get('user-agent'),
       ...(slow ? { slow, threshold: SLOW_REQUEST_THRESHOLD_MS } : {}),
     });
