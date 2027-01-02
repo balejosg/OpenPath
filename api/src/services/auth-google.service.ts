@@ -1,8 +1,11 @@
 import { OAuth2Client } from 'google-auth-library';
 
 import * as auth from '../lib/auth.js';
+import * as emailVerificationTokenStorage from '../lib/email-verification-token-storage.js';
+import * as resetTokenStorage from '../lib/reset-token-storage.js';
 import * as roleStorage from '../lib/role-storage.js';
 import * as userStorage from '../lib/user-storage.js';
+import { deleteSubscriptionsForUser } from '../lib/push-command.js';
 import { withTransaction } from '../db/index.js';
 import { logger } from '../lib/logger.js';
 import { config } from '../config.js';
@@ -77,18 +80,8 @@ export async function loginWithGoogle(idToken: string): Promise<AuthResult<Login
 
     if (!user) {
       logger.info('auth.loginWithGoogle: user not found by googleId, checking email');
-      user = await userStorage.getUserByEmail(payload.email);
-      if (user) {
-        const existingUser = user;
-        logger.info('auth.loginWithGoogle: found user by email, linking googleId');
-        await withTransaction(async (tx) => {
-          await userStorage.linkGoogleId(existingUser.id, payload.sub, tx);
-          if (!existingUser.emailVerified) {
-            await userStorage.verifyEmail(existingUser.id, tx);
-          }
-        });
-        user = await userStorage.getUserById(existingUser.id);
-      } else {
+      const emailUser = await userStorage.getUserByEmail(payload.email);
+      if (!emailUser) {
         logger.warn('auth.loginWithGoogle: rejected unknown Google account', {
           elapsed: Date.now() - startTime,
         });
@@ -100,13 +93,76 @@ export async function loginWithGoogle(idToken: string): Promise<AuthResult<Login
           },
         };
       }
-    }
 
-    if (!user) {
-      return {
-        ok: false,
-        error: { code: 'UNAUTHORIZED', message: 'Failed to create or find user' },
-      };
+      if (payload.email_verified !== true) {
+        logger.warn('auth.loginWithGoogle: rejected unverified Google email', {
+          elapsed: Date.now() - startTime,
+        });
+        return {
+          ok: false,
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Google sign-in is only available for existing or preapproved accounts',
+          },
+        };
+      }
+
+      logger.info('auth.loginWithGoogle: found user by email, linking googleId');
+      const linkResult = await withTransaction(async (tx) => {
+        const locked = await userStorage.getUserByIdForUpdate(emailUser.id, tx);
+        if (!locked) {
+          return {
+            ok: false as const,
+            error: {
+              code: 'FORBIDDEN' as const,
+              message: 'Google sign-in is only available for existing or preapproved accounts',
+            },
+          };
+        }
+
+        if (!locked.isActive) {
+          return {
+            ok: false as const,
+            error: { code: 'FORBIDDEN' as const, message: 'Account inactive' },
+          };
+        }
+
+        if (locked.googleId && locked.googleId !== payload.sub) {
+          return {
+            ok: false as const,
+            error: {
+              code: 'FORBIDDEN' as const,
+              message: 'Google sign-in is only available for existing or preapproved accounts',
+            },
+          };
+        }
+
+        if (locked.googleId === payload.sub) {
+          return { ok: true as const, user: locked };
+        }
+
+        const linked = await userStorage.linkGoogleAccountAndClearPassword(
+          locked.id,
+          payload.sub,
+          tx
+        );
+        if (!linked) {
+          return {
+            ok: false as const,
+            error: { code: 'UNAUTHORIZED' as const, message: 'Failed to create or find user' },
+          };
+        }
+
+        await deleteSubscriptionsForUser(locked.id, tx);
+        await resetTokenStorage.deleteUserTokens(locked.id, tx);
+        await emailVerificationTokenStorage.deleteUserEmailVerificationTokens(locked.id, tx);
+        return { ok: true as const, user: linked };
+      });
+
+      if (!linkResult.ok) {
+        return { ok: false, error: linkResult.error };
+      }
+      user = linkResult.user;
     }
 
     if (!user.isActive) {

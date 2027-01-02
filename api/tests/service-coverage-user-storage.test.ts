@@ -35,7 +35,13 @@ void describe('Coverage-oriented service tests - userStorage', { concurrency: fa
     assert.ok(allUsers.some((user) => user.id === primary.id));
     assert.ok(allUsers.some((user) => user.id === googleUser.id));
 
-    assert.strictEqual(await userStorage.linkGoogleId(primary.id, 'google-sub-linked'), true);
+    const linkedRow = await userStorage.linkGoogleAccountAndClearPassword(
+      primary.id,
+      'google-sub-linked'
+    );
+    assert.ok(linkedRow);
+    assert.strictEqual(linkedRow.googleId, 'google-sub-linked');
+    assert.strictEqual(linkedRow.passwordHash, undefined);
     const linkedUser = (await userStorage.getUserByGoogleId(
       'google-sub-linked'
     )) as TestUser | null;

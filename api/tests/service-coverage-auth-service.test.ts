@@ -201,7 +201,13 @@ void describe('Coverage-oriented service tests - authService', { concurrency: fa
       'NextPassword123!',
       'AnotherPass123!'
     );
-    assert.deepStrictEqual(validChange, { ok: true, data: { success: true } });
+    assert.equal(validChange.ok, true);
+    if (!validChange.ok) {
+      throw new Error('Expected password change to succeed');
+    }
+    assert.equal(validChange.data.success, true);
+    assert.equal(typeof validChange.data.accessToken, 'string');
+    assert.equal(typeof validChange.data.refreshToken, 'string');
 
     const loginWithChangedPassword = (await authService.login(
       email,
@@ -329,6 +335,7 @@ void describe('Coverage-oriented service tests - authService', { concurrency: fa
       email: existingEmail,
       sub: 'google-link-sub',
       name: 'Existing Google User',
+      email_verified: true,
     });
     const linkedLogin = (await authService.loginWithGoogle(
       'link-existing-user-token'
@@ -366,6 +373,7 @@ void describe('Coverage-oriented service tests - authService', { concurrency: fa
       email: existingEmail,
       sub: 'google-link-sub',
       name: 'Existing Google User',
+      email_verified: true,
     });
     const inactiveLogin = await authService.loginWithGoogle('inactive-google-user-token');
     assert.deepStrictEqual(inactiveLogin, {
@@ -394,7 +402,7 @@ void describe('Coverage-oriented service tests - authService', { concurrency: fa
     });
   });
 
-  void test('returns unauthorized when Google linking cannot reload the existing user', async () => {
+  void test('signs the Google link session with the row returned by the update', async () => {
     setGoogleClientId('test-google-client-id');
 
     const disappearingGoogleId = 'google-disappearing-sub';
@@ -434,16 +442,15 @@ void describe('Coverage-oriented service tests - authService', { concurrency: fa
         email: existingEmail,
         sub: disappearingGoogleId,
         name: 'Google Disappearing User',
+        email_verified: true,
       });
 
       const result = await authService.loginWithGoogle('disappearing-google-token');
-      assert.deepStrictEqual(result, {
-        ok: false,
-        error: {
-          code: 'UNAUTHORIZED',
-          message: 'Failed to create or find user',
-        },
-      });
+      assert.equal(result.ok, true);
+      if (result.ok) {
+        assert.equal(result.data.user.id, existingUser.id);
+        assert.equal(await authLib.verifyAccessToken(result.data.accessToken), null);
+      }
       const reloadedUser = (await userStorage.getUserById(existingUser.id)) as TestUser | null;
       assert.strictEqual(reloadedUser, null);
     } finally {

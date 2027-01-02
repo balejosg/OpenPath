@@ -11,6 +11,7 @@ process.env.JWT_SECRET = 'request-log-trpc-test-secret';
 const { createApp } = await import('../src/app.js');
 const { loadConfig, setConfigForTests } = await import('../src/config.js');
 const auth = await import('../src/lib/auth.js');
+const { db, users } = await import('../src/db/index.js');
 const { default: HealthcheckService } = await import('../src/services/healthcheck.service.js');
 
 const config = loadConfig({ ...process.env, ENABLE_SWAGGER: 'false' });
@@ -43,21 +44,54 @@ const recorded = (line: LogLine): unknown[] => [line['trpc.procedures'], line['t
 const batch = (procedures: string): string =>
   `/trpc/${procedures}?batch=1&input=${encodeURIComponent('{}')}`;
 
-function bearer(role: 'admin' | 'teacher' | null): Record<string, string> {
-  const { accessToken } = auth.generateTokens(
-    {
-      id: `log-user-${role ?? 'none'}`,
-      email: 'log-user@school.example',
+async function ensureLogUser(id: string): Promise<void> {
+  await db
+    .insert(users)
+    .values({
+      id,
+      email: `${id}@school.example`,
       name: 'Log User',
       passwordHash: 'placeholder',
+      isActive: true,
+      emailVerified: true,
+    })
+    .onConflictDoUpdate({
+      target: users.id,
+      set: {
+        email: `${id}@school.example`,
+        name: 'Log User',
+        passwordHash: 'placeholder',
+        googleId: null,
+        isActive: true,
+        emailVerified: true,
+      },
+    });
+}
+
+function bearer(role: 'admin' | 'teacher' | null): Record<string, string> {
+  const id = `log-user-${role ?? 'none'}`;
+  const { accessToken } = auth.generateTokens(
+    {
+      id,
+      email: `${id}@school.example`,
+      name: 'Log User',
+      passwordHash: 'placeholder',
+      googleId: undefined,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       isActive: true,
+      emailVerified: true,
     },
     role === null ? [] : [{ role, groupIds: [] }]
   );
   return { authorization: `Bearer ${accessToken}` };
 }
+
+await Promise.all([
+  ensureLogUser('log-user-admin'),
+  ensureLogUser('log-user-teacher'),
+  ensureLogUser('log-user-none'),
+]);
 
 await describe('tRPC calls on the request line', async () => {
   await test('lists every call of a batch with its code, in the order asked', async () => {

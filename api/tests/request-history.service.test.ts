@@ -3,7 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 
-import { classrooms, db, requests, whitelistGroups, whitelistRules } from '../src/db/index.js';
+import {
+  classrooms,
+  db,
+  requests,
+  users,
+  whitelistGroups,
+  whitelistRules,
+} from '../src/db/index.js';
 import { generateAccessToken } from '../src/lib/auth-tokens.js';
 import type { JWTPayload } from '../src/lib/auth.js';
 import * as requestService from '../src/services/request.service.js';
@@ -473,13 +480,27 @@ void describe('reviewed request actions', () => {
     const { groupId, teacher } = await createGroup();
     const host = randomHost();
     const id = await seedRequest(groupId, host, 'rejected');
+    await db
+      .insert(users)
+      .values({
+        id: teacher.sub,
+        email: teacher.email,
+        name: teacher.name,
+        passwordHash: 'placeholder',
+        isActive: true,
+        emailVerified: true,
+      })
+      .onConflictDoNothing();
     const headers = {
       Authorization: `Bearer ${generateAccessToken(
         {
           id: teacher.sub,
           email: teacher.email,
           name: teacher.name,
+          passwordHash: 'placeholder',
+          googleId: undefined,
           isActive: true,
+          emailVerified: true,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         },

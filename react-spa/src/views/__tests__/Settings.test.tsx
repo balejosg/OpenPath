@@ -114,6 +114,64 @@ describe('Settings View - Change Password', () => {
     expect(await screen.findByText('Password updated.')).toBeInTheDocument();
   });
 
+  it('stores the new session returned after changing the password', async () => {
+    mockChangePassword.mockResolvedValue({
+      success: true,
+      accessToken: 'new-access',
+      refreshToken: 'new-refresh',
+      sessionTransport: 'token',
+      expiresIn: 3600,
+      user: { id: 'u1', email: 'teacher@example.com', name: 'Teacher', roles: [] },
+    });
+
+    render(<Settings />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    fireEvent.change(screen.getByPlaceholderText('Enter your current password'), {
+      target: { value: 'CurrentPassword123!' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Minimum 8 characters'), {
+      target: { value: 'NewPassword123!' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Repeat the new password'), {
+      target: { value: 'NewPassword123!' },
+    });
+
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Change password' })
+    );
+
+    expect(await screen.findByText('Password updated.')).toBeInTheDocument();
+    expect(window.localStorage.getItem('openpath_access_token')).toBe('new-access');
+    expect(window.localStorage.getItem('openpath_refresh_token')).toBe('new-refresh');
+    expect(window.localStorage.getItem('openpath_user')).toContain('teacher@example.com');
+  });
+
+  it('keeps working when the password change response does not include a session', async () => {
+    mockChangePassword.mockResolvedValue({ success: true });
+    window.localStorage.setItem('openpath_access_token', 'existing-access');
+
+    render(<Settings />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    fireEvent.change(screen.getByPlaceholderText('Enter your current password'), {
+      target: { value: 'CurrentPassword123!' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Minimum 8 characters'), {
+      target: { value: 'NewPassword123!' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Repeat the new password'), {
+      target: { value: 'NewPassword123!' },
+    });
+
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Change password' })
+    );
+
+    expect(await screen.findByText('Password updated.')).toBeInTheDocument();
+    expect(window.localStorage.getItem('openpath_access_token')).toBe('existing-access');
+  });
+
   it('validates password length and confirmation before calling the API', async () => {
     render(<Settings />);
 

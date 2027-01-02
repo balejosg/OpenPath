@@ -28,7 +28,12 @@ void describe('Authentication API tests - Google login', async () => {
         { emailVerified: false }
       );
 
-      stubGooglePayload({ email, name: 'Existing Google User', sub: googleId });
+      stubGooglePayload({
+        email,
+        name: 'Existing Google User',
+        sub: googleId,
+        email_verified: true,
+      });
 
       const response = await trpcMutate('auth.googleLogin', { idToken: 'fake-google-token' });
       assert.strictEqual(response.status, 200);

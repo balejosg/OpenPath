@@ -45,19 +45,11 @@ void describe('trpc context direct coverage', () => {
       createdBy: 'legacy_admin',
     });
 
-    const accessToken = authLib.generateTokens(
-      {
-        id: createdUser.id,
-        email: createdUser.email,
-        name: createdUser.name,
-        passwordHash: 'placeholder',
-        createdAt: createdUser.createdAt,
-        updatedAt: createdUser.updatedAt,
-        isActive: true,
-        emailVerified: true,
-      },
-      [{ role: 'teacher', groupIds: ['group-stale'] }]
-    ).accessToken;
+    const fullUser = await userStorage.getUserByEmail(createdUser.email);
+    assert.ok(fullUser);
+    const accessToken = authLib.generateTokens(fullUser, [
+      { role: 'teacher', groupIds: ['group-stale'] },
+    ]).accessToken;
 
     const contextOptions: CreateExpressContextOptions = {
       req: {

@@ -138,6 +138,8 @@ await describe('token expiry configuration', { concurrency: false }, async () =>
         id: 'user-1',
         email: 'user@example.com',
         name: 'User Example',
+        passwordHash: undefined,
+        googleId: undefined,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         isActive: true,

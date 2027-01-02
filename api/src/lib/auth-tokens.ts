@@ -3,7 +3,8 @@ import crypto from 'node:crypto';
 import jwt, { type SignOptions } from 'jsonwebtoken';
 
 import { getJwtAccessExpiry, getJwtRefreshExpiry, getJwtSecret } from './auth-config.js';
-import type { RoleInfo, User, JWTPayload } from '../types/index.js';
+import { computeSessionCredential } from './session-credential.js';
+import type { RoleInfo, SessionUser, JWTPayload } from '../types/index.js';
 
 export interface TokensResult {
   accessToken: string;
@@ -12,7 +13,7 @@ export interface TokensResult {
   tokenType: 'Bearer';
 }
 
-export function generateAccessToken(user: User, roles: RoleInfo[] = []): string {
+export function generateAccessToken(user: SessionUser, roles: RoleInfo[] = []): string {
   const payload: JWTPayload = {
     sub: user.id,
     email: user.email,
@@ -22,6 +23,7 @@ export function generateAccessToken(user: User, roles: RoleInfo[] = []): string 
       groupIds: role.groupIds,
     })),
     type: 'access',
+    cred: computeSessionCredential(user),
   };
 
   return jwt.sign(payload, getJwtSecret(), {
@@ -31,11 +33,12 @@ export function generateAccessToken(user: User, roles: RoleInfo[] = []): string 
   } as SignOptions);
 }
 
-export function generateRefreshToken(user: User): string {
+export function generateRefreshToken(user: SessionUser): string {
   return jwt.sign(
     {
       sub: user.id,
       type: 'refresh',
+      cred: computeSessionCredential(user),
     },
     getJwtSecret(),
     {
@@ -46,7 +49,7 @@ export function generateRefreshToken(user: User): string {
   );
 }
 
-export function generateTokens(user: User, roles: RoleInfo[] = []): TokensResult {
+export function generateTokens(user: SessionUser, roles: RoleInfo[] = []): TokensResult {
   return {
     accessToken: generateAccessToken(user, roles),
     refreshToken: generateRefreshToken(user),

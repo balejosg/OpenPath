@@ -34,12 +34,12 @@ export async function createEmailVerificationToken(
   return { token, expiresAt };
 }
 
-export async function verifyEmailVerificationToken(
+export async function findValidEmailVerificationTokenId(
   userId: string,
   token: string,
   executor: DbExecutor = db
-): Promise<boolean> {
-  const results = await executor
+): Promise<string | null> {
+  const rows = await executor
     .select()
     .from(emailVerificationTokens)
     .where(
@@ -49,14 +49,38 @@ export async function verifyEmailVerificationToken(
       )
     );
 
-  for (const row of results) {
+  for (const row of rows) {
     if (await bcrypt.compare(token, row.tokenHash)) {
-      await deleteUserEmailVerificationTokens(userId, executor);
-      return true;
+      return row.id;
     }
   }
 
-  return false;
+  return null;
+}
+
+export async function consumeEmailVerificationToken(
+  userId: string,
+  tokenId: string,
+  executor: DbExecutor = db,
+  now: Date = new Date()
+): Promise<boolean> {
+  const deleted = await executor
+    .delete(emailVerificationTokens)
+    .where(
+      and(
+        eq(emailVerificationTokens.id, tokenId),
+        eq(emailVerificationTokens.userId, userId),
+        gt(emailVerificationTokens.expiresAt, now)
+      )
+    )
+    .returning({ id: emailVerificationTokens.id });
+
+  if (deleted.length === 0) {
+    return false;
+  }
+
+  await deleteUserEmailVerificationTokens(userId, executor);
+  return true;
 }
 
 export async function deleteUserEmailVerificationTokens(

@@ -3,8 +3,10 @@
  * Copyright (C) 2025 OpenPath Authors
  */
 
-import type { User } from '../types/index.js';
+import type { SessionUser } from '../types/index.js';
 import { users } from '../db/index.js';
+
+export type { SessionUser };
 
 export type DBUser = typeof users.$inferSelect;
 
@@ -14,7 +16,7 @@ export interface UserStats {
   verified: number;
 }
 
-export interface StoredUserResult extends User {
+export interface StoredUserResult extends SessionUser {
   isActive: boolean;
   emailVerified: boolean;
 }
@@ -29,7 +31,7 @@ export interface CreateUserOptions {
   emailVerified?: boolean;
 }
 
-export function toUserType(user: DBUser): User {
+export function toUserType(user: DBUser): SessionUser {
   return {
     id: user.id,
     email: user.email,

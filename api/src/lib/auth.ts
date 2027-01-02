@@ -2,6 +2,7 @@ export type { JWTPayload, RoleInfo } from '../types/index.js';
 export { JWT_SECRET, JWT_EXPIRES_IN } from './auth-config.js';
 export {
   blacklistToken,
+  blacklistVerifiedToken,
   canApproveGroup,
   getApprovalGroups,
   isAdminToken,

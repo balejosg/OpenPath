@@ -9,6 +9,7 @@ import { eq } from 'drizzle-orm';
 import { v4 as uuidv4 } from 'uuid';
 import webPush from 'web-push';
 import { db } from '../db/index.js';
+import type { DbExecutor } from '../db/index.js';
 import { pushSubscriptions } from '../db/schema.js';
 import { logger } from './logger.js';
 import { config } from '../config.js';
@@ -76,6 +77,18 @@ export async function deleteSubscriptionById(id: string): Promise<boolean> {
     .returning({ id: pushSubscriptions.id });
 
   return result.length > 0;
+}
+
+export async function deleteSubscriptionsForUser(
+  userId: string,
+  executor: DbExecutor = db
+): Promise<number> {
+  const result = await executor
+    .delete(pushSubscriptions)
+    .where(eq(pushSubscriptions.userId, userId))
+    .returning({ id: pushSubscriptions.id });
+
+  return result.length;
 }
 
 export function describeRequestTarget(domain: string): string {

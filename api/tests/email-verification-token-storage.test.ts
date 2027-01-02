@@ -4,9 +4,10 @@ import { eq } from 'drizzle-orm';
 
 import { db, emailVerificationTokens, users } from '../src/db/index.js';
 import {
+  consumeEmailVerificationToken,
   createEmailVerificationToken,
   deleteUserEmailVerificationTokens,
-  verifyEmailVerificationToken,
+  findValidEmailVerificationTokenId,
 } from '../src/lib/email-verification-token-storage.js';
 import { resetDb, uniqueEmail } from './test-utils.js';
 
@@ -42,25 +43,27 @@ void describe('Email Verification Token Storage', () => {
     assert.ok(second.expiresAt > new Date());
   });
 
-  void it('verifies a valid token once and deletes stored hashes afterwards', async () => {
+  void it('finds a valid token and consumes it only once', async () => {
     const { token } = await createEmailVerificationToken(TEST_USER_ID);
 
-    const firstVerification = await verifyEmailVerificationToken(TEST_USER_ID, token);
-    const secondVerification = await verifyEmailVerificationToken(TEST_USER_ID, token);
+    const tokenId = await findValidEmailVerificationTokenId(TEST_USER_ID, token);
+    assert.ok(tokenId);
+    const firstConsumption = await consumeEmailVerificationToken(TEST_USER_ID, tokenId);
+    const secondConsumption = await consumeEmailVerificationToken(TEST_USER_ID, tokenId);
     const rows = await db
       .select()
       .from(emailVerificationTokens)
       .where(eq(emailVerificationTokens.userId, TEST_USER_ID));
 
-    assert.strictEqual(firstVerification, true);
-    assert.strictEqual(secondVerification, false);
+    assert.strictEqual(firstConsumption, true);
+    assert.strictEqual(secondConsumption, false);
     assert.strictEqual(rows.length, 0);
   });
 
-  void it('returns false for wrong tokens and explicit deletion clears all tokens', async () => {
+  void it('returns null for wrong tokens and explicit deletion clears all tokens', async () => {
     await createEmailVerificationToken(TEST_USER_ID);
 
-    const verified = await verifyEmailVerificationToken(TEST_USER_ID, 'wrong-token');
+    const tokenId = await findValidEmailVerificationTokenId(TEST_USER_ID, 'wrong-token');
     await deleteUserEmailVerificationTokens(TEST_USER_ID);
 
     const rows = await db
@@ -68,7 +71,7 @@ void describe('Email Verification Token Storage', () => {
       .from(emailVerificationTokens)
       .where(eq(emailVerificationTokens.userId, TEST_USER_ID));
 
-    assert.strictEqual(verified, false);
+    assert.strictEqual(tokenId, null);
     assert.strictEqual(rows.length, 0);
   });
 });

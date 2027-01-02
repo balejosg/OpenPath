@@ -1,7 +1,8 @@
 import { blacklistToken as persistBlacklistedToken } from './token-store.js';
 import { verifyToken } from './auth-verify.js';
+import { db } from '../db/index.js';
 import type { DbExecutor } from '../db/index.js';
-import type { RoleInfo } from '../types/index.js';
+import type { JWTPayload, RoleInfo } from '../types/index.js';
 
 export interface DecodedWithRoles {
   sub: string;
@@ -10,12 +11,25 @@ export interface DecodedWithRoles {
   roles?: RoleInfo[];
 }
 
+function tokenBlacklistExpiry(decoded: Pick<JWTPayload, 'exp'>): Date {
+  return decoded.exp ? new Date(decoded.exp * 1000) : new Date(Date.now() + 24 * 60 * 60 * 1000);
+}
+
+export async function blacklistVerifiedToken(
+  token: string,
+  decoded: Pick<JWTPayload, 'exp'>,
+  executor: DbExecutor = db
+): Promise<void> {
+  await persistBlacklistedToken(token, tokenBlacklistExpiry(decoded), executor);
+}
+
 export async function blacklistToken(token: string, executor?: DbExecutor): Promise<boolean> {
-  const decoded = await verifyToken(token);
-  const expiresAt = decoded?.exp
-    ? new Date(decoded.exp * 1000)
-    : new Date(Date.now() + 24 * 60 * 60 * 1000);
-  await persistBlacklistedToken(token, expiresAt, executor);
+  const decoded = await verifyToken(token, executor);
+  if (!decoded) {
+    return true;
+  }
+
+  await blacklistVerifiedToken(token, decoded, executor ?? db);
   return true;
 }
 

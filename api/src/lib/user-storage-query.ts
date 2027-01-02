@@ -7,8 +7,14 @@ import bcrypt from 'bcrypt';
 import { eq, inArray, sql, count } from 'drizzle-orm';
 import { normalize } from '@openpath/shared';
 import { db, users } from '../db/index.js';
+import type { DbExecutor } from '../db/index.js';
 import type { SafeUser, User } from '../types/index.js';
-import { type StoredUserResult, type UserStats, toUserType } from './user-storage-shared.js';
+import {
+  type SessionUser,
+  type StoredUserResult,
+  type UserStats,
+  toUserType,
+} from './user-storage-shared.js';
 
 export async function getAllUsers(): Promise<SafeUser[]> {
   const result = await db
@@ -55,12 +61,29 @@ export async function getUserNamesByIds(userIds: readonly string[]): Promise<Map
   return names;
 }
 
-export async function getUserById(id: string): Promise<User | null> {
-  const result = await db.select().from(users).where(eq(users.id, id)).limit(1);
+export async function getUserById(
+  id: string,
+  executor: DbExecutor = db
+): Promise<SessionUser | null> {
+  const result = await executor.select().from(users).where(eq(users.id, id)).limit(1);
   return result[0] ? toUserType(result[0]) : null;
 }
 
-export async function getUserByEmail(email: string): Promise<User | null> {
+export async function getUserByIdForUpdate(
+  id: string,
+  executor: DbExecutor = db
+): Promise<SessionUser | null> {
+  // NO KEY UPDATE serializes account writes without blocking token inserts' foreign-key check.
+  const result = await executor
+    .select()
+    .from(users)
+    .where(eq(users.id, id))
+    .limit(1)
+    .for('no key update');
+  return result[0] ? toUserType(result[0]) : null;
+}
+
+export async function getUserByEmail(email: string): Promise<SessionUser | null> {
   const normalizedEmail = normalize.email(email);
   const result = await db.select().from(users).where(eq(users.email, normalizedEmail)).limit(1);
   return result[0] ? toUserType(result[0]) : null;
@@ -77,7 +100,7 @@ export async function emailExists(email: string): Promise<boolean> {
   return result.length > 0;
 }
 
-export async function getUserByGoogleId(googleId: string): Promise<User | null> {
+export async function getUserByGoogleId(googleId: string): Promise<SessionUser | null> {
   const result = await db.select().from(users).where(eq(users.googleId, googleId)).limit(1);
   return result[0] ? toUserType(result[0]) : null;
 }
@@ -107,6 +130,7 @@ export async function verifyPasswordByEmail(
     email: user.email,
     name: user.name,
     passwordHash: user.passwordHash,
+    googleId: user.googleId ?? undefined,
     isActive: user.isActive,
     emailVerified: user.emailVerified,
     createdAt: user.createdAt?.toISOString() ?? new Date().toISOString(),

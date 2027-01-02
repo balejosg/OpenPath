@@ -59,11 +59,11 @@ export async function blacklistToken(
     .onConflictDoNothing();
 }
 
-export async function isBlacklisted(token: string): Promise<boolean> {
+export async function isBlacklisted(token: string, executor: DbExecutor = db): Promise<boolean> {
   const tokenHash = hashToken(token);
   const id = tokenHash.substring(0, 32);
 
-  const result = await db.select().from(tokens).where(eq(tokens.id, id)).limit(1);
+  const result = await executor.select().from(tokens).where(eq(tokens.id, id)).limit(1);
 
   if (result.length === 0) {
     return false;

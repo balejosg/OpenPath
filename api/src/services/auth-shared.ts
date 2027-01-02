@@ -22,6 +22,10 @@ export interface TokenPair {
   tokenType: 'Bearer';
 }
 
+export interface ChangePasswordResponse extends LoginResponse {
+  success: true;
+}
+
 export interface RegisterResponse {
   user: AuthUser;
   verificationRequired: true;

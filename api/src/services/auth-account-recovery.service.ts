@@ -1,6 +1,7 @@
 import * as userStorage from '../lib/user-storage.js';
 import * as resetTokenStorage from '../lib/reset-token-storage.js';
 import * as emailVerificationTokenStorage from '../lib/email-verification-token-storage.js';
+import { deleteSubscriptionsForUser } from '../lib/push-command.js';
 import type { DbExecutor } from '../db/index.js';
 import { withTransaction } from '../db/index.js';
 import { logger } from '../lib/logger.js';
@@ -73,17 +74,37 @@ export async function verifyEmail(
       return { ok: true, data: { success: true } };
     }
 
+    const tokenId = await emailVerificationTokenStorage.findValidEmailVerificationTokenId(
+      user.id,
+      token
+    );
+    if (!tokenId) {
+      return {
+        ok: false,
+        error: { code: 'BAD_REQUEST', message: 'Invalid or expired verification token' },
+      };
+    }
+
     const verified = await withTransaction(async (tx) => {
-      const isValid = await emailVerificationTokenStorage.verifyEmailVerificationToken(
-        user.id,
-        token,
-        tx
-      );
-      if (!isValid) {
+      const locked = await userStorage.getUserByIdForUpdate(user.id, tx);
+      if (!locked) {
         return false;
       }
 
-      return await userStorage.verifyEmail(user.id, tx);
+      if (locked.emailVerified) {
+        return true;
+      }
+
+      const consumed = await emailVerificationTokenStorage.consumeEmailVerificationToken(
+        locked.id,
+        tokenId,
+        tx
+      );
+      if (!consumed) {
+        return false;
+      }
+
+      return await userStorage.verifyEmail(locked.id, tx);
     });
 
     if (!verified) {
@@ -132,14 +153,30 @@ export async function resetPassword(
       return { ok: false, error: { code: 'NOT_FOUND', message: 'User not found' } };
     }
 
+    const tokenId = await resetTokenStorage.findValidResetTokenId(user.id, token);
+    if (!tokenId) {
+      return { ok: false, error: { code: 'UNAUTHORIZED', message: 'Invalid or expired token' } };
+    }
+
+    const newPasswordHash = await userStorage.hashPassword(newPassword);
     const reset = await withTransaction(async (tx) => {
-      const isValid = await resetTokenStorage.verifyToken(user.id, token, tx);
-      if (!isValid) {
+      const locked = await userStorage.getUserByIdForUpdate(user.id, tx);
+      if (!locked) {
         return false;
       }
 
-      const updated = await userStorage.updateUser(user.id, { password: newPassword }, tx);
-      return updated !== null;
+      const consumed = await resetTokenStorage.consumeResetToken(locked.id, tokenId, tx);
+      if (!consumed) {
+        return false;
+      }
+
+      const updated = await userStorage.updatePasswordHash(locked.id, newPasswordHash, tx);
+      if (!updated) {
+        return false;
+      }
+
+      await deleteSubscriptionsForUser(locked.id, tx);
+      return true;
     });
 
     if (!reset) {

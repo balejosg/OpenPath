@@ -5,7 +5,7 @@
 
 import bcrypt from 'bcrypt';
 import { v4 as uuidv4 } from 'uuid';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { normalize } from '@openpath/shared';
 import { config } from '../config.js';
 import { db, users } from '../db/index.js';
@@ -13,7 +13,12 @@ import type { DbExecutor } from '../db/index.js';
 import { getRowCount } from './utils.js';
 import type { SafeUser } from '../types/index.js';
 import type { CreateUserData, UpdateUserData } from '../types/storage.js';
-import { type CreateGoogleUserData, type CreateUserOptions } from './user-storage-shared.js';
+import {
+  type CreateGoogleUserData,
+  type CreateUserOptions,
+  type SessionUser,
+  toUserType,
+} from './user-storage-shared.js';
 
 function toSafeUser(row: {
   id: string;
@@ -64,19 +69,22 @@ export async function createGoogleUser(userData: CreateGoogleUserData): Promise<
   };
 }
 
-export async function linkGoogleId(
+export async function linkGoogleAccountAndClearPassword(
   userId: string,
   googleId: string,
   executor: DbExecutor = db
-): Promise<boolean> {
-  return (
-    getRowCount(
-      await executor
-        .update(users)
-        .set({ googleId, updatedAt: new Date() })
-        .where(eq(users.id, userId))
-    ) > 0
-  );
+): Promise<SessionUser | null> {
+  const [row] = await executor
+    .update(users)
+    .set({
+      googleId,
+      emailVerified: true,
+      passwordHash: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(users.id, userId))
+    .returning();
+  return row ? toUserType(row) : null;
 }
 
 export async function createUser(
@@ -114,6 +122,39 @@ export async function createUser(
     ...toSafeUser(result),
     emailVerified: result.emailVerified,
   };
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  return bcrypt.hash(password, config.bcryptRounds);
+}
+
+export async function updatePasswordIfHashMatches(
+  id: string,
+  expectedPasswordHash: string,
+  newPasswordHash: string,
+  executor: DbExecutor = db
+): Promise<SessionUser | null> {
+  const [row] = await executor
+    .update(users)
+    .set({ passwordHash: newPasswordHash })
+    .where(and(eq(users.id, id), eq(users.passwordHash, expectedPasswordHash)))
+    .returning();
+
+  return row ? toUserType(row) : null;
+}
+
+export async function updatePasswordHash(
+  id: string,
+  passwordHash: string,
+  executor: DbExecutor = db
+): Promise<SessionUser | null> {
+  const [row] = await executor
+    .update(users)
+    .set({ passwordHash })
+    .where(eq(users.id, id))
+    .returning();
+
+  return row ? toUserType(row) : null;
 }
 
 export async function updateUser(

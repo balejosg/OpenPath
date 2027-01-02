@@ -19,6 +19,8 @@ export interface TestUser {
   id: string;
   email: string;
   name: string;
+  passwordHash: string | undefined;
+  googleId: string | undefined;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -41,6 +43,7 @@ export interface GooglePayload {
   email?: string;
   sub?: string;
   name?: string;
+  email_verified?: boolean;
 }
 
 export function registerServiceCoverageLifecycle(): void {

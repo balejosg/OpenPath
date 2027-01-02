@@ -129,7 +129,7 @@ export const authRouter = router({
   /**
    * Logout user.
    */
-  logout: protectedProcedure
+  logout: publicProcedure
     .input(z.object({ refreshToken: z.string().optional() }))
     .mutation(async ({ input, ctx }) => {
       const bearerAccessToken =
@@ -205,6 +205,13 @@ export const authRouter = router({
       if (!result.ok) {
         throw new TRPCError({ code: result.error.code, message: result.error.message });
       }
-      return result.data;
+      const usingCookies = setSessionCookies(ctx.res, result.data);
+      return usingCookies
+        ? {
+            ...result.data,
+            accessToken: COOKIE_SESSION_MARKER,
+            refreshToken: COOKIE_SESSION_MARKER,
+          }
+        : result.data;
     }),
 });

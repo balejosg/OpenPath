@@ -2,6 +2,7 @@ import * as auth from '../lib/auth.js';
 import * as roleStorage from '../lib/role-storage.js';
 import * as userStorage from '../lib/user-storage.js';
 import { withTransaction } from '../db/index.js';
+import { verifySessionCredential } from '../lib/session-credential.js';
 import { logger } from '../lib/logger.js';
 import type { CreateUserData } from '../types/storage.js';
 import { getErrorMessage } from '@openpath/shared';
@@ -90,25 +91,32 @@ export async function refresh(refreshToken: string): Promise<AuthResult<TokenPai
     return { ok: false, error: { code: 'UNAUTHORIZED', message: 'Invalid refresh token' } };
   }
 
-  const user = await userStorage.getUserById(decoded.sub);
-  if (user?.isActive !== true || user.emailVerified !== true) {
-    return {
-      ok: false,
-      error: {
-        code: 'UNAUTHORIZED',
-        message:
-          user?.emailVerified === false
-            ? EMAIL_VERIFICATION_REQUIRED_MESSAGE
-            : 'User not found or inactive',
-      },
-    };
-  }
+  return await withTransaction(async (tx) => {
+    const user = await userStorage.getUserByIdForUpdate(decoded.sub, tx);
+    if (user?.isActive !== true) {
+      return {
+        ok: false,
+        error: { code: 'UNAUTHORIZED', message: 'User not found or inactive' },
+      };
+    }
 
-  await auth.blacklistToken(refreshToken);
-  const roleInfo = mapRoleInfo(await roleStorage.getUserRoles(user.id));
-  const tokens = auth.generateTokens(user, roleInfo);
+    if (!verifySessionCredential(decoded, user)) {
+      return { ok: false, error: { code: 'UNAUTHORIZED', message: 'Invalid refresh token' } };
+    }
 
-  return { ok: true, data: tokens as TokenPair };
+    if (user.emailVerified !== true) {
+      return {
+        ok: false,
+        error: { code: 'UNAUTHORIZED', message: EMAIL_VERIFICATION_REQUIRED_MESSAGE },
+      };
+    }
+
+    await auth.blacklistVerifiedToken(refreshToken, decoded, tx);
+    const roleInfo = mapRoleInfo(await roleStorage.getUserRoles(user.id, new Date(), tx));
+    const tokens = auth.generateTokens(user, roleInfo);
+
+    return { ok: true, data: tokens as TokenPair };
+  });
 }
 
 export async function logout(

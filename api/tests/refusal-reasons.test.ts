@@ -52,6 +52,7 @@ function headers(who: Who, extra: Record<string, string> = {}): Record<string, s
       email: `rr-${who}@school.example`,
       name: who,
       passwordHash: 'placeholder',
+      googleId: undefined,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       isActive: true,
@@ -180,6 +181,7 @@ before(async () => {
       id: `rr-${who}`,
       email: `rr-${who}@school.example`,
       name: who,
+      passwordHash: 'placeholder',
     }))
   );
   await db.insert(schema.roles).values(

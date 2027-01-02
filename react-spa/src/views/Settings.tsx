@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Settings as SettingsIcon, Globe, Shield, Info, AlertCircle, Loader2 } from 'lucide-react';
+import { setAuthSession } from '../lib/auth-storage';
 import { trpc } from '../lib/trpc';
 import { reportError } from '../lib/reportError';
 import { Modal } from '../components/ui/Modal';
@@ -62,11 +63,16 @@ const Settings: React.FC<SettingsProps> = ({ notificationsSection }) => {
 
     try {
       setIsChangingPassword(true);
-      await (
+      const result = await (
         trpc as unknown as {
           auth: {
             changePassword: {
-              mutate: (input: { currentPassword: string; newPassword: string }) => Promise<unknown>;
+              mutate: (input: { currentPassword: string; newPassword: string }) => Promise<{
+                accessToken?: unknown;
+                refreshToken?: unknown;
+                sessionTransport?: unknown;
+                user?: unknown;
+              } | null>;
             };
           };
         }
@@ -74,6 +80,19 @@ const Settings: React.FC<SettingsProps> = ({ notificationsSection }) => {
         currentPassword,
         newPassword,
       });
+
+      if (
+        result &&
+        typeof result.accessToken === 'string' &&
+        typeof result.refreshToken === 'string'
+      ) {
+        setAuthSession(
+          result.accessToken,
+          result.refreshToken,
+          result.user,
+          result.sessionTransport === 'cookie' ? 'cookie' : 'token'
+        );
+      }
 
       setPasswordSuccess(true);
       passwordResetTimerRef.current = setTimeout(() => {

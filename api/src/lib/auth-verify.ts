@@ -1,7 +1,10 @@
 import jwt from 'jsonwebtoken';
 
 import { getJwtSecret } from './auth-config.js';
-import { getTokenStore } from './token-store.js';
+import { verifySessionCredential } from './session-credential.js';
+import { getTokenStore, isBlacklisted as isTokenBlacklisted } from './token-store.js';
+import { getUserById } from './user-storage-query.js';
+import type { DbExecutor } from '../db/index.js';
 import type { JWTPayload, RoleInfo } from '../types/index.js';
 import { normalizeUserRoleString } from '@openpath/shared/roles';
 
@@ -32,9 +35,12 @@ function normalizeDecodedRoles(decodedRaw: Record<string, unknown>): RoleInfo[] 
   return normalized;
 }
 
-export async function verifyToken(token: string): Promise<JWTPayload | null> {
+export async function verifyToken(
+  token: string,
+  executor?: DbExecutor
+): Promise<JWTPayload | null> {
   try {
-    if (await tokenStore.isBlacklisted(token)) {
+    if (await isTokenBlacklisted(token, executor)) {
       return null;
     }
 
@@ -47,6 +53,23 @@ export async function verifyToken(token: string): Promise<JWTPayload | null> {
     }
 
     const decoded = decodedRaw as JWTPayload;
+    if (typeof decoded.sub !== 'string' || decoded.sub.length === 0) {
+      return null;
+    }
+
+    if (typeof decoded.cred !== 'string' || decoded.cred.length === 0) {
+      return null;
+    }
+
+    const currentUser = await getUserById(decoded.sub, executor);
+    if (!currentUser || !currentUser.isActive) {
+      return null;
+    }
+
+    if (!verifySessionCredential(decoded, currentUser)) {
+      return null;
+    }
+
     if (decoded.type === 'access') {
       decoded.roles = normalizeDecodedRoles(decodedRaw as Record<string, unknown>);
     }
@@ -71,6 +94,6 @@ export async function cleanupBlacklist(): Promise<void> {
   await tokenStore.cleanup();
 }
 
-export async function isBlacklisted(token: string): Promise<boolean> {
-  return tokenStore.isBlacklisted(token);
+export async function isBlacklisted(token: string, executor?: DbExecutor): Promise<boolean> {
+  return isTokenBlacklisted(token, executor);
 }

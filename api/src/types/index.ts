@@ -84,7 +84,16 @@ export type APIResponse<T = unknown> = import('@openpath/shared').APIResponseTyp
 // JWT Types (API-specific)
 // =============================================================================
 
-import type { RoleInfo } from '@openpath/shared';
+import type { RoleInfo, User } from '@openpath/shared';
+
+/**
+ * User row needed to derive and verify a session credential.
+ * The credential-bearing fields are required so SafeUser cannot be used by mistake.
+ */
+export type SessionUser = User & {
+  passwordHash: string | undefined;
+  googleId: string | undefined;
+};
 
 /**
  * JWT token payload - matches auth.ts implementation
@@ -95,6 +104,7 @@ export interface JWTPayload {
   name: string;
   roles: RoleInfo[];
   type: 'access' | 'refresh';
+  cred?: string;
   iat?: number;
   exp?: number;
 }

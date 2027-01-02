@@ -1,31 +1,30 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
-import jwt from 'jsonwebtoken';
+import * as authLib from '../../src/lib/auth.js';
 
 import type { AuthResult } from './trpc.js';
 import { parseTRPC, trpcMutate } from './trpc.js';
 import { uniqueEmail } from './identifiers.js';
 
 export function createLegacyAdminAccessToken(): string {
-  const secret = process.env.JWT_SECRET;
-  if (secret === undefined || secret === '') {
+  if (!process.env.JWT_SECRET) {
     throw new Error('JWT_SECRET must be set before creating test admin tokens');
   }
 
-  return jwt.sign(
+  return authLib.generateTokens(
     {
-      sub: 'legacy_admin',
+      id: 'legacy_admin',
       email: 'admin@openpath.dev',
       name: 'Legacy Admin',
-      roles: [{ role: 'admin', groupIds: [] }],
-      type: 'access',
+      passwordHash: 'placeholder',
+      googleId: undefined,
+      isActive: true,
+      emailVerified: true,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     },
-    secret,
-    {
-      issuer: 'openpath-api',
-      expiresIn: '1h',
-    }
-  );
+    [{ role: 'admin', groupIds: [] }]
+  ).accessToken;
 }
 
 export async function bootstrapAdminSession(

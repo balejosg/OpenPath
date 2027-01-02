@@ -50,6 +50,7 @@ export interface GooglePayload {
   email?: string;
   sub?: string;
   name?: string;
+  email_verified?: boolean;
 }
 
 export function registerAuthHttpLifecycle(): void {
@@ -101,6 +102,7 @@ export function createLegacyAdminAccessToken(): string {
       email: 'admin@openpath.dev',
       name: 'Legacy Admin',
       passwordHash: 'placeholder',
+      googleId: undefined,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       isActive: true,

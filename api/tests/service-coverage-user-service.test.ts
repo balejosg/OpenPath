@@ -32,7 +32,9 @@ void describe('Coverage-oriented service tests - userService', { concurrency: fa
     ])) as ServiceResult<{ id: string }>;
     const assignedData = expectOk(assigned, 'Expected role assignment to succeed');
 
-    const listed = (await userService.listUsers()) as (TestUser & { roles: TestRole[] })[];
+    const listed = (await userService.listUsers()) as unknown as (TestUser & {
+      roles: TestRole[];
+    })[];
     const listedUser = listed.find((user) => user.id === userId);
     assert.ok(listedUser);
     assert.strictEqual(listedUser.roles[0]?.role, 'teacher');

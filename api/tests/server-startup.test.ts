@@ -97,11 +97,11 @@ void describe('Server startup coverage', () => {
         cwd: apiRoot,
         env: {
           ...process.env,
-          DB_HOST: 'localhost',
-          DB_PORT: '5433',
-          DB_NAME: 'openpath_test',
-          DB_USER: 'openpath',
-          DB_PASSWORD: 'openpath_test',
+          DB_HOST: process.env.DB_HOST,
+          DB_PORT: process.env.DB_PORT,
+          DB_NAME: process.env.DB_NAME,
+          DB_USER: process.env.DB_USER,
+          DB_PASSWORD: process.env.DB_PASSWORD,
           HOST: '127.0.0.1',
           PORT: String(port),
           NODE_ENV: 'test',
@@ -151,6 +151,100 @@ void describe('Server startup coverage', () => {
           0,
           `Expected graceful shutdown. Output:\n${childOutput.join('')}`
         );
+      }
+    }
+  );
+
+  void test(
+    'keeps the default administrator session valid after restarting the server',
+    { timeout: 60000 },
+    async () => {
+      process.env.DB_HOST = process.env.DB_HOST ?? 'localhost';
+      process.env.DB_PORT = process.env.DB_PORT ?? '5433';
+      process.env.DB_NAME = process.env.DB_NAME ?? 'openpath_test';
+      process.env.DB_USER = process.env.DB_USER ?? 'openpath';
+      process.env.DB_PASSWORD = process.env.DB_PASSWORD ?? 'openpath_test';
+
+      const { getAvailablePort, resetDb, uniqueEmail } = await import('./test-utils.js');
+      await resetDb();
+
+      const adminEmail = uniqueEmail('restart-admin');
+      const adminPassword = 'StartupPassword123!';
+      const jwtSecret = 'restart-session-test-secret';
+
+      const startChild = async (): Promise<{
+        child: ChildProcess;
+        baseUrl: string;
+        output: string[];
+      }> => {
+        const port = await getAvailablePort();
+        const baseUrl = `http://127.0.0.1:${String(port)}`;
+        const output: string[] = [];
+        const child = spawn('node', ['--import', 'tsx', 'src/server.ts'], {
+          cwd: apiRoot,
+          env: {
+            ...process.env,
+            DB_HOST: process.env.DB_HOST,
+            DB_PORT: process.env.DB_PORT,
+            DB_NAME: process.env.DB_NAME,
+            DB_USER: process.env.DB_USER,
+            DB_PASSWORD: process.env.DB_PASSWORD,
+            HOST: '127.0.0.1',
+            PORT: String(port),
+            NODE_ENV: 'test',
+            JWT_SECRET: jwtSecret,
+            SKIP_DB_MIGRATIONS: 'true',
+            ADMIN_EMAIL: adminEmail,
+            ADMIN_PASSWORD: adminPassword,
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        child.stdout.on('data', (chunk: Buffer | string) => output.push(String(chunk)));
+        child.stderr.on('data', (chunk: Buffer | string) => output.push(String(chunk)));
+        await waitForHealth(baseUrl);
+        return { child, baseUrl, output };
+      };
+
+      const stopChild = async (child: ChildProcess, output: string[]): Promise<void> => {
+        child.kill('SIGTERM');
+        const exitCode = await waitForExit(child);
+        assert.strictEqual(exitCode, 0, `Expected graceful shutdown. Output:\n${output.join('')}`);
+      };
+
+      const first = await startChild();
+      let accessToken: string;
+      try {
+        await waitForAdmin(adminEmail);
+        const loginResponse = await fetch(`${first.baseUrl}/trpc/auth.login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+        });
+        assert.strictEqual(loginResponse.status, 200);
+        const loginBody = (await loginResponse.json()) as {
+          result?: { data?: { accessToken?: string } };
+        };
+        const token = loginBody.result?.data?.accessToken;
+        assert.ok(token && token.length > 0);
+        accessToken = token;
+
+        const meBefore = await fetch(`${first.baseUrl}/trpc/auth.me`, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        assert.strictEqual(meBefore.status, 200);
+      } finally {
+        await stopChild(first.child, first.output);
+      }
+
+      const second = await startChild();
+      try {
+        await waitForAdmin(adminEmail);
+        const meAfter = await fetch(`${second.baseUrl}/trpc/auth.me`, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        assert.strictEqual(meAfter.status, 200);
+      } finally {
+        await stopChild(second.child, second.output);
       }
     }
   );

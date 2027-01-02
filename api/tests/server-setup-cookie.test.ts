@@ -44,19 +44,9 @@ await describe('server direct coverage - setup cookie auth', async () => {
       const createdAdmin = await userStorage.getUserByEmail(email);
       assert.ok(createdAdmin, 'expected bootstrap admin to exist');
 
-      const accessToken = authLib.generateTokens(
-        {
-          id: createdAdmin.id,
-          email: createdAdmin.email,
-          name: createdAdmin.name,
-          passwordHash: 'placeholder',
-          createdAt: createdAdmin.createdAt,
-          updatedAt: createdAdmin.updatedAt,
-          isActive: true,
-          emailVerified: true,
-        },
-        [{ role: 'admin', groupIds: [] }]
-      ).accessToken;
+      const accessToken = authLib.generateTokens(createdAdmin, [
+        { role: 'admin', groupIds: [] },
+      ]).accessToken;
 
       const response = await fetch(`${harness.baseUrl}/api/setup/registration-token`, {
         headers: {

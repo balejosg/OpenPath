@@ -5,6 +5,7 @@
 
 import { and, asc, count, eq, inArray, isNotNull, lte } from 'drizzle-orm';
 import { db, roleGroups, roles } from '../db/index.js';
+import type { DbExecutor } from '../db/index.js';
 import type { Role } from '../types/storage.js';
 import type { UserRole } from '../types/index.js';
 import {
@@ -18,12 +19,16 @@ import {
 import { getDbRoleValues } from './role-storage-legacy.js';
 import { normalizeUserRoleString } from '@openpath/shared/roles';
 
-export async function getUserRoles(userId: string, now: Date = new Date()): Promise<DBRole[]> {
-  const rows = await db
+export async function getUserRoles(
+  userId: string,
+  now: Date = new Date(),
+  executor: DbExecutor = db
+): Promise<DBRole[]> {
+  const rows = await executor
     .select()
     .from(roles)
     .where(and(eq(roles.userId, userId), activeRoleCondition(now)));
-  return hydrateRolesWithGroups(rows);
+  return hydrateRolesWithGroups(rows, executor);
 }
 
 export async function getUsersByRole(role: UserRole, now: Date = new Date()): Promise<DBRole[]> {

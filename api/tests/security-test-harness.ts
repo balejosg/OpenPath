@@ -78,7 +78,32 @@ export async function createAccessToken(payload: {
   roles: { groupIds: string[]; role: 'admin' | 'teacher' | 'student' }[];
   sub: string;
 }): Promise<string> {
-  const auth = await import('../src/lib/auth.js');
+  const [{ db, users }, auth] = await Promise.all([
+    import('../src/db/index.js'),
+    import('../src/lib/auth.js'),
+  ]);
+
+  await db
+    .insert(users)
+    .values({
+      id: payload.sub,
+      email: payload.email,
+      name: payload.name,
+      passwordHash: 'placeholder',
+      isActive: true,
+      emailVerified: true,
+    })
+    .onConflictDoUpdate({
+      target: users.id,
+      set: {
+        email: payload.email,
+        name: payload.name,
+        passwordHash: 'placeholder',
+        googleId: null,
+        isActive: true,
+        emailVerified: true,
+      },
+    });
 
   return auth.generateAccessToken(
     {
@@ -86,9 +111,11 @@ export async function createAccessToken(payload: {
       email: payload.email,
       name: payload.name,
       passwordHash: 'placeholder',
+      googleId: undefined,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       isActive: true,
+      emailVerified: true,
     },
     payload.roles
   );

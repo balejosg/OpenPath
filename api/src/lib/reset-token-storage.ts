@@ -28,27 +28,50 @@ export async function createResetToken(userId: string, executor: DbExecutor = db
   return token;
 }
 
-export async function verifyToken(
+export async function findValidResetTokenId(
   userId: string,
   token: string,
   executor: DbExecutor = db
-): Promise<boolean> {
-  const results = await executor
+): Promise<string | null> {
+  const rows = await executor
     .select()
     .from(passwordResetTokens)
     .where(
       and(eq(passwordResetTokens.userId, userId), gt(passwordResetTokens.expiresAt, new Date()))
     );
 
-  for (const row of results) {
+  for (const row of rows) {
     if (await bcrypt.compare(token, row.tokenHash)) {
-      // Delete all tokens for this user once verified (or just this one)
-      await executor.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
-      return true;
+      return row.id;
     }
   }
 
-  return false;
+  return null;
+}
+
+export async function consumeResetToken(
+  userId: string,
+  tokenId: string,
+  executor: DbExecutor = db,
+  now: Date = new Date()
+): Promise<boolean> {
+  const deleted = await executor
+    .delete(passwordResetTokens)
+    .where(
+      and(
+        eq(passwordResetTokens.id, tokenId),
+        eq(passwordResetTokens.userId, userId),
+        gt(passwordResetTokens.expiresAt, now)
+      )
+    )
+    .returning({ id: passwordResetTokens.id });
+
+  if (deleted.length === 0) {
+    return false;
+  }
+
+  await executor.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
+  return true;
 }
 
 export async function deleteUserTokens(userId: string, executor: DbExecutor = db): Promise<void> {
